@@ -3,7 +3,7 @@ CFLAGS ?= -std=gnu11 -Wall -Wextra -Wno-unused-parameter
 CPPFLAGS += -I../../src/portal -I.
 
 # Add new test binaries here (each needs a test_<name>.c and a rule below).
-TESTS = test_h264 test_fmp4 test_dns test_http
+TESTS = test_h264 test_fmp4 test_dns test_http test_fanout test_session
 
 .PHONY: all run clean
 
@@ -20,6 +20,12 @@ test_dns: test_dns.c ../../src/portal/dns.c ../../src/portal/dns.h
 
 test_http: test_http.c ../../src/portal/http.c ../../src/portal/http.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) test_http.c ../../src/portal/http.c -o $@
+
+test_fanout: test_fanout.c ../../src/portal/fanout.c ../../src/portal/fanout.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) test_fanout.c ../../src/portal/fanout.c -o $@
+
+test_session: test_session.c ../../src/portal/session.c ../../src/portal/session.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) test_session.c ../../src/portal/session.c -o $@
 
 run: all
 	@set -e; for t in $(TESTS); do ./$$t; done
