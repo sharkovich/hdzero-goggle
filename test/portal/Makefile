@@ -3,7 +3,7 @@ CFLAGS ?= -std=gnu11 -Wall -Wextra -Wno-unused-parameter
 CPPFLAGS += -I../../src/portal -I.
 
 # Add new test binaries here (each needs a test_<name>.c and a rule below).
-TESTS = test_h264
+TESTS = test_h264 test_fmp4
 
 .PHONY: all run clean
 
@@ -12,8 +12,13 @@ all: $(TESTS)
 test_h264: test_h264.c annexb.h ../../src/portal/h264.c ../../src/portal/h264.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) test_h264.c ../../src/portal/h264.c -o $@
 
+test_fmp4: test_fmp4.c annexb.h ../../src/portal/fmp4.c ../../src/portal/fmp4.h ../../src/portal/h264.h ../../src/portal/h264.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) test_fmp4.c ../../src/portal/fmp4.c ../../src/portal/h264.c -o $@
+
 run: all
 	@set -e; for t in $(TESTS); do ./$$t; done
+	ffprobe -v error -count_frames -show_entries stream=codec_name,width,height,nb_read_frames -of compact out_720p.mp4 | grep -qx 'stream|codec_name=h264|width=1280|height=720|nb_read_frames=60'
+	ffprobe -v error -count_frames -show_entries stream=codec_name,width,height,nb_read_frames -of compact out_1080p.mp4 | grep -qx 'stream|codec_name=h264|width=1920|height=1080|nb_read_frames=30'
 
 clean:
-	rm -f $(TESTS)
+	rm -f $(TESTS) out_*.mp4
