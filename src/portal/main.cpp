@@ -386,6 +386,12 @@ static void stream_reset(void) {
     g_have_base = false;
     g_sps.clear();
     g_pps.clear();
+    // New viewers must wait for the next session's real SPS instead of being
+    // served the previous session's codec string. The fanout keeps its old init
+    // bytes; an identical re-set keeps clients, a different one closes them.
+    g_have_init = false;
+    g_init_sps.clear();
+    g_init_pps.clear();
 }
 
 // Makes sure the fanout init matches this session's SPS/PPS. False = drop AUs.

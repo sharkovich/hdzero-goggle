@@ -529,7 +529,12 @@ No code unless a check fails (then fix in the owning task's files and re-run its
 - [ ] **Step 3: RTSP unaffected:** laptop on the AP plays `rtsp://<ip>:8554/hdzero` in VLC while the phone watches.
 - [ ] **Step 4: Probes:** from the laptop, `curl -si http://<ip>/anything` → `302` with `Location: http://<ip>/`; `curl -s http://<ip>/ | head -1` is the page; `dig @<ip> example.com +short` → `<ip>`. Nothing returns SD-card content.
 - [ ] **Step 5: Resilience:** `ssh` in (SSH enabled), `killall rtspLive` → page shows `Waiting for video…`; restart via `/mnt/app/app/record/rtspLive &` → video recovers. `killall portal` → RTSP in VLC keeps playing.
-- [ ] **Step 6: Menu round-trip:** enter and leave the goggle menu while watching → page recovers on its own (menu visible in the stream is expected).
+- [ ] **Step 6: Menu round-trip:** enter and leave the goggle menu while watching. The live encoder output is fixed 1280x720, so entering the menu is expected to cause a stall/encoder restart (page shows `Waiting for video…` for up to ~10 s, then recovers on its own), not a resolution change.
 - [ ] **Step 7: Encoder idle:** close the page, wait >10 s; `cat /tmp/portal.log` shows the RTSP session closed.
 - [ ] **Step 8: Mode switch:** WiFi → Client mode, Apply → `pidof portal` returns nothing.
-- [ ] **Step 9: Commit** any fixes from the steps above with the owning task's message prefix.
+- [ ] **Step 9: Long watch:** watch ≥ 3 minutes; no periodic skips, latency does not grow.
+- [ ] **Step 10: Phone lock/unlock:** lock the phone, unlock, reload the page within 10 s; the viewer recovers without pilot action.
+- [ ] **Step 11: Two phones:** two phones watch at the same time.
+- [ ] **Step 12: Real SPS fixture:** capture the goggle's real live SPS (e.g. `ffprobe -show_streams rtsp://<ip>:8554/hdzero`, or save a few seconds with `ffmpeg -i rtsp://<ip>:8554/hdzero -c copy -f h264 goggle_live.h264`) and add it as a `test/portal` fixture with an assertion in `test_h264.c` (width/height/codec observed).
+- [ ] **Step 13: SPS VUI timing:** check the SPS VUI timing (`num_units_in_tick`/`time_scale`) matches 30 fps; if it reports 60, playback timing will be wrong. Note the result.
+- [ ] **Step 14: Commit** any fixes from the steps above with the owning task's message prefix.
