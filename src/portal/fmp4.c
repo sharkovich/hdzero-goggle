@@ -193,6 +193,14 @@ int fmp4_write_init(uint8_t *out, size_t cap, const uint8_t *sps, size_t sps_len
     w_u8(&w, 1); // 1 PPS
     w_u16(&w, (uint32_t)pps_len);
     w_bytes(&w, pps, pps_len);
+    // High-profile extension (ISO/IEC 14496-15). Values are fixed on purpose: the goggle
+    // encoder is 4:2:0 8-bit only: chroma_format_idc=1, luma/chroma bit depth 8, no SPS ext.
+    if (sps[1] == 100 || sps[1] == 110 || sps[1] == 122 || sps[1] == 144) {
+        w_u8(&w, 0xfd);
+        w_u8(&w, 0xf8);
+        w_u8(&w, 0xf8);
+        w_u8(&w, 0x00);
+    }
     box_end(&w, avcc);
     box_end(&w, avc1);
     box_end(&w, b);
