@@ -34,12 +34,12 @@ extern "C" {
 #define CONF_FILE       "/data/confs/record.conf"
 #define DEFAULT_PORT    8554
 #define DEFAULT_NAME    "hdzero"
-#define DEFAULT_CODEC   "avc1.4d401f"
 #define TICK_US         250000
 #define MAX_CONNS       32
 #define REQUEST_IDLE_MS 15000           // non-/live connections are dropped after this
 #define MAX_AU_BYTES    (4 * 1024 * 1024)
-#define FRAME_DURATION  3000            // 90 kHz ticks (30 fps nominal)
+#define FRAME_DURATION  3000            // 90 kHz ticks; initial / fallback frame duration
+#define MAX_FRAME_DELTA 90000           // RTP timestamp step > 1 s is treated as a discontinuity
 
 enum ConnState { CONN_READING, CONN_SENDING, CONN_LIVE };
 
@@ -50,6 +50,7 @@ struct Conn {
     size_t req_len;
     char head[512];
     size_t head_len, head_off;
+    bool head_pending; // live viewer waiting for the first init (codec unknown yet)
     const uint8_t *body; // static page data, not owned
     size_t body_len, body_off;
     bool want_write;
@@ -68,14 +69,15 @@ static RtspSource *g_rtsp;
 // Stream state
 static std::vector<uint8_t> g_sps, g_pps;           // latest seen
 static std::vector<uint8_t> g_init_sps, g_init_pps; // used for the current init segment
-static char g_codec[16] = DEFAULT_CODEC;
+static char g_codec[16]; // from the current init's SPS
 static bool g_have_init; // fanout has an init segment
 static std::vector<uint8_t> g_au;
 static std::vector<size_t> g_au_nal_end; // end offset of each NAL in g_au
-static struct timeval g_au_pts;
-static bool g_have_base; // g_base_us / g_last_dt valid for this session
-static int64_t g_base_us;
+static uint32_t g_au_rtp;  // RTP timestamp of the AU being assembled
+static bool g_have_base;   // g_prev_rtp / g_last_dt / g_last_dur valid for this session
+static uint32_t g_prev_rtp; // RTP timestamp of the last pushed AU
 static uint64_t g_last_dt;
+static uint32_t g_last_dur;
 static uint32_t g_seq;
 static std::vector<uint8_t> g_frag;
 
@@ -132,6 +134,8 @@ static ssize_t send_some(int fd, const void *buf, size_t len) {
 // Writes pending head/body (and fanout data for live). Returns false if the
 // connection was closed.
 static bool conn_flush(Conn *c) {
+    if (c->head_pending)
+        return true; // nothing may be sent before the live head
     while (c->head_off < c->head_len) {
         ssize_t n = send_some(c->fd, c->head + c->head_off, c->head_len - c->head_off);
         if (n < 0) {
@@ -218,8 +222,14 @@ static bool conn_route(Conn *c) {
             return false;
         }
         c->state = CONN_LIVE;
-        n = http_write_live_head(c->head, sizeof(c->head), g_codec);
         printf("http: viewer %d connected (%d total)\n", c->fd, fanout_count(g_fanout));
+        if (!g_have_init) {
+            // Counted as a viewer (so the RTSP session opens), but the head
+            // carries the codec, so it waits for the first init segment.
+            c->head_pending = true;
+            return true;
+        }
+        n = http_write_live_head(c->head, sizeof(c->head), g_codec);
         break;
     default:
         conn_close(c);
@@ -312,7 +322,8 @@ static void http_accept(void *cd, int) {
     }
 }
 
-// Close viewers fanout dropped; arm write interest for those with new data.
+// Close viewers fanout dropped; give waiting viewers their head once an init
+// exists; arm write interest for those with data to send.
 static void viewers_kick(void) {
     for (int i = 0; i < MAX_CONNS; i++) {
         Conn *c = g_conns[i];
@@ -321,6 +332,20 @@ static void viewers_kick(void) {
         if (fanout_should_close(g_fanout, c->fd)) {
             printf("http: closing viewer %d (new stream format or too slow)\n", c->fd);
             conn_close(c);
+            continue;
+        }
+        if (c->head_pending) {
+            if (!g_have_init)
+                continue;
+            int n = http_write_live_head(c->head, sizeof(c->head), g_codec);
+            if (n < 0) {
+                conn_close(c);
+                continue;
+            }
+            c->head_len = (size_t)n;
+            c->head_off = 0;
+            c->head_pending = false;
+            conn_interest(c, true);
             continue;
         }
         const uint8_t *data;
@@ -410,27 +435,26 @@ static void au_close(void) {
         start = g_au_nal_end[i];
     }
 
-    // decode time: pts in 90 kHz relative to the first AU of this session,
-    // kept strictly increasing.
-    int64_t us = (int64_t)g_au_pts.tv_sec * 1000000 + g_au_pts.tv_usec;
+    // decode time: accumulated RTP timestamp deltas (90 kHz) since the first
+    // AU of this session. A step <= 0 or > 1 s (discontinuity) reuses the
+    // previous frame duration. The sample duration is the last step.
     uint64_t dt = 0;
-    if (!g_have_base) {
-        g_have_base = true;
-        g_base_us = us;
-    } else {
-        int64_t rel = us - g_base_us;
-        dt = rel > 0 ? ((uint64_t)rel * 9 + 50) / 100 : 0;
-        if (dt <= g_last_dt)
-            dt = g_last_dt + 1;
+    uint32_t dur = FRAME_DURATION;
+    if (g_have_base) {
+        int32_t delta = (int32_t)(g_au_rtp - g_prev_rtp);
+        dur = (delta > 0 && delta <= MAX_FRAME_DELTA) ? (uint32_t)delta : g_last_dur;
+        dt = g_last_dt + dur;
     }
-    g_last_dt = dt;
 
     size_t cap = g_au.size() + 4 * nals.size() + 512;
     if (g_frag.size() < cap)
         g_frag.resize(cap);
-    int n = fmp4_write_fragment(g_frag.data(), g_frag.size(), g_seq + 1, dt, FRAME_DURATION, nals.data(),
-                                nals.size());
+    int n = fmp4_write_fragment(g_frag.data(), g_frag.size(), g_seq + 1, dt, dur, nals.data(), nals.size());
     if (n > 0) {
+        g_have_base = true;
+        g_prev_rtp = g_au_rtp;
+        g_last_dt = dt;
+        g_last_dur = dur;
         g_seq++;
         fanout_push(g_fanout, g_frag.data(), (size_t)n, fmp4_is_keyframe(nals.data(), nals.size()));
         viewers_kick();
@@ -438,13 +462,13 @@ static void au_close(void) {
     au_reset();
 }
 
-static void on_nal(void *, const uint8_t *nal, size_t len, struct timeval pts, bool marker) {
+static void on_nal(void *, const uint8_t *nal, size_t len, uint32_t rtp_ts, bool marker) {
     int type = nal[0] & 0x1f;
     if (type == 7 || type == 8) {
         (type == 7 ? g_sps : g_pps).assign(nal, nal + len);
         return;
     }
-    if (!g_au_nal_end.empty() && (pts.tv_sec != g_au_pts.tv_sec || pts.tv_usec != g_au_pts.tv_usec))
+    if (!g_au_nal_end.empty() && rtp_ts != g_au_rtp) // AU boundary: RTP timestamp change or marker
         au_close();
     if (g_sps.empty() || g_pps.empty()) // no fragments before SPS+PPS are known
         return;
@@ -453,7 +477,7 @@ static void on_nal(void *, const uint8_t *nal, size_t len, struct timeval pts, b
         au_reset();
         return;
     }
-    g_au_pts = pts;
+    g_au_rtp = rtp_ts;
     g_au.insert(g_au.end(), nal, nal + len);
     g_au_nal_end.push_back(g_au.size());
     if (marker)

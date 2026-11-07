@@ -1,15 +1,16 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
-#include <sys/time.h>
 
 class UsageEnvironment;
 
 struct RtspSourceCallbacks {
     // One H.264 NAL unit (no start code). SPS/PPS from the SDP are delivered
-    // through here before the first frame. marker = RTP marker bit of the
-    // packet that completed this NAL (false for the SDP parameter sets).
-    void (*on_nal)(void *ctx, const uint8_t *nal, size_t len, struct timeval pts, bool marker);
+    // through here before the first frame (rtp_ts 0, marker false).
+    // rtp_ts = RTP timestamp (90 kHz) of the NAL; marker = RTP marker bit of
+    // the packet that completed it. RTP timestamps are used instead of
+    // live555 presentation times, which jump when the first RTCP SR arrives.
+    void (*on_nal)(void *ctx, const uint8_t *nal, size_t len, uint32_t rtp_ts, bool marker);
     // The session failed or ended (error response, connection refused, BYE,
     // source closure, stall). Called at most once per RtspSource; the owner
     // is expected to RtspSource::close() it.
@@ -42,7 +43,7 @@ private:
 
     void lost(const char *why);
     void startPlaying();
-    void frame(const uint8_t *data, unsigned size, unsigned truncated, struct timeval pts);
+    void frame(const uint8_t *data, unsigned size, unsigned truncated);
 
     static void onDescribe(RTSPClient *c, int code, char *result);
     static void onSetup(RTSPClient *c, int code, char *result);

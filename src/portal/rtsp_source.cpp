@@ -32,9 +32,9 @@ private:
     FrameSink(UsageEnvironment &env, RtspSource *o) : MediaSink(env), owner_(o) { buf_ = new uint8_t[RTSP_SINK_BUFFER]; }
     virtual ~FrameSink() { delete[] buf_; }
 
-    static void afterGettingFrame(void *self, unsigned size, unsigned truncated, struct timeval pts, unsigned) {
+    static void afterGettingFrame(void *self, unsigned size, unsigned truncated, struct timeval, unsigned) {
         FrameSink *s = (FrameSink *)self;
-        s->owner_->frame(s->buf_, size, truncated, pts);
+        s->owner_->frame(s->buf_, size, truncated);
         // Owner may have stopped us (close() suppresses further delivery).
         if (!s->owner_->closing_ && !s->owner_->lost_)
             s->continuePlaying();
@@ -49,6 +49,14 @@ private:
 
     RtspSource *owner_;
     uint8_t *buf_;
+};
+
+// RTPSource::curPacketRTPTimestamp() is private (friend MediaSubsession only),
+// but the field behind it is protected. A pointer-to-member formed in a
+// derived class's scope reads it from any RTPSource without subclassing the
+// whole MediaSession/MediaSubsession/H264VideoRTPSource chain. Never instantiated.
+struct RtpTimestampOf : RTPSource {
+    static uint32_t get(RTPSource *s) { return s->*(&RtpTimestampOf::fCurPacketRTPTimestamp); }
 };
 
 RtspSource::RtspSource(UsageEnvironment &env, RtspSourceCallbacks cb) : env_(env), cb_(cb) {}
@@ -199,11 +207,9 @@ void RtspSource::startPlaying() {
     if (sprop != NULL && sprop[0] != '\0') {
         unsigned n = 0;
         SPropRecord *recs = parseSPropParameterSets(sprop, n);
-        struct timeval now;
-        gettimeofday(&now, NULL);
         for (unsigned i = 0; i < n && !closing_ && !lost_; i++)
             if (recs[i].sPropLength > 0 && cb_.on_nal != NULL)
-                cb_.on_nal(cb_.ctx, recs[i].sPropBytes, recs[i].sPropLength, now, false);
+                cb_.on_nal(cb_.ctx, recs[i].sPropBytes, recs[i].sPropLength, 0, false);
         delete[] recs;
         if (closing_ || lost_)
             return;
@@ -218,7 +224,7 @@ void RtspSource::startPlaying() {
     }
 }
 
-void RtspSource::frame(const uint8_t *data, unsigned size, unsigned truncated, struct timeval pts) {
+void RtspSource::frame(const uint8_t *data, unsigned size, unsigned truncated) {
     if (closing_ || lost_)
         return;
     activity_ = true;
@@ -228,8 +234,10 @@ void RtspSource::frame(const uint8_t *data, unsigned size, unsigned truncated, s
     }
     if (size == 0 || cb_.on_nal == NULL)
         return;
-    bool marker = video_->rtpSource() != NULL && video_->rtpSource()->curPacketMarkerBit();
-    cb_.on_nal(cb_.ctx, data, size, pts, marker);
+    RTPSource *rtp = video_->rtpSource();
+    if (rtp == NULL)
+        return;
+    cb_.on_nal(cb_.ctx, data, size, RtpTimestampOf::get(rtp), rtp->curPacketMarkerBit());
 }
 
 void RtspSource::onBye(void *self) {
