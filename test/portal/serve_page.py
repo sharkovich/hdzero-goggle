@@ -12,6 +12,12 @@ CLIP = os.path.join(HERE, "out_720p.mp4")
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"  # close-delimited bodies
 
+    def handle(self):
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # client aborted
+
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         if path == "/":
