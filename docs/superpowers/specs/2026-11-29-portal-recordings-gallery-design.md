@@ -77,9 +77,14 @@ authentication, which every later non-live feature (settings, etc.) will reuse.
     (ELRS naming) or date-based; hot clips are prefixed `hot_`
   - thumbnail: `<base>.jpg` (320×180 JPEG)
   - stars: `<base>.<ext>.star.txt`, one line per star, format `%u:%02u star` (m:ss)
-- **Currently recording:** `/tmp/now_recording` holds the path of the clip being
-  written (written by `record`; read by `dvr_star()` in `src/core/dvr.c`). Empty /
-  missing when not recording.
+- **Currently recording:** `/tmp/now_recording` exists while `record` is
+  recording and is removed on stop (`src/record/main.c`). It names the clip
+  written at record start but is **not refreshed on segment rollover** (every
+  `packDuration`, default 10 min; see the comment on `record_rollingCurrentClip`).
+  So the portal treats a clip as "recording" when either (a) it is named in
+  `/tmp/now_recording`, or (b) `/tmp/now_recording` exists and the clip is the
+  video file with the newest mtime. *(Planning-time correction, my call: the
+  record process stays unchanged.)*
 - **Goggle UI parity:** listing/hot/delete in `src/ui/page_playback.c`
   (`walk_sdcard`, `mark_video_file`, `delete_video_file`). The UI skips files
   < 5 MB, sorts hot clips first then by name, and only marks hot (no unmark).
@@ -172,7 +177,7 @@ List response shape:
 ```
 
 - `stars` = seconds from the start, parsed from the `.star.txt` file.
-- `recording` = this clip's path matches `/tmp/now_recording`.
+- `recording` = rule above (named in `/tmp/now_recording`, or newest clip while it exists).
 - Order: hot first, then by name (same as goggle UI).
 - Include clips < 5 MB too (the goggle UI hides them; the phone shows them, marked
   by size, so the user can clean them up).
