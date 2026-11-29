@@ -100,6 +100,10 @@ int main(void) {
     CHECK(http_route(R("GET /recordings?x HTTP/1.1\r\n\r\n")) == HTTP_GALLERY);
     CHECK(http_route(R("HEAD /recordings HTTP/1.1\r\n\r\n")) == HTTP_REDIRECT);
     CHECK(http_route(R("GET /recordingsx HTTP/1.1\r\n\r\n")) == HTTP_REDIRECT);
+    CHECK(http_route(R("GET /recordings.css HTTP/1.1\r\n\r\n")) == HTTP_GALLERY_CSS);
+    CHECK(http_route(R("GET /recordings.css?v=2 HTTP/1.1\r\n\r\n")) == HTTP_GALLERY_CSS);
+    CHECK(http_route(R("HEAD /recordings.css HTTP/1.1\r\n\r\n")) == HTTP_REDIRECT);
+    CHECK(http_route(R("GET /recordings.cssx HTTP/1.1\r\n\r\n")) == HTTP_REDIRECT);
     CHECK(http_route(R("DELETE /api/recordings/a.mp4 HTTP/1.1\r\n\r\n")) == HTTP_API);
     CHECK(http_route(R("POST /api/auth HTTP/1.1\r\n\r\n")) == HTTP_API);
     CHECK(http_route(R("GET /apix HTTP/1.1\r\n\r\n")) == HTTP_REDIRECT);

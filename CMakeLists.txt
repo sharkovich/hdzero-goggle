@@ -305,11 +305,23 @@ if(NOT EMULATOR_BUILD)
 		        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
 		COMMENT "Embedding portal recordings gallery page"
 	)
+	add_custom_command(
+		OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/portal_gallery_css.c
+		COMMAND ${CMAKE_COMMAND}
+			-DIN=${CMAKE_CURRENT_SOURCE_DIR}/src/portal/www/recordings.css
+			-DOUT=${CMAKE_CURRENT_BINARY_DIR}/portal_gallery_css.c
+			-DNAME=portal_gallery_css
+			-P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
+		DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/portal/www/recordings.css
+		        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
+		COMMENT "Embedding portal recordings gallery stylesheet"
+	)
 	file(GLOB SRC_FILES_PORTAL "src/portal/*.c" "src/portal/*.cpp")
 	add_executable(portal
 		${SRC_FILES_PORTAL}
 		${CMAKE_CURRENT_BINARY_DIR}/portal_page.c
 		${CMAKE_CURRENT_BINARY_DIR}/portal_gallery.c
+		${CMAKE_CURRENT_BINARY_DIR}/portal_gallery_css.c
 	)
 	target_include_directories(portal PRIVATE
 		src/portal

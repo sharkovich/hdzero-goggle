@@ -6,12 +6,13 @@
 #define HTTP_MAX_HEADER 4096
 
 typedef enum { HTTP_INCOMPLETE, HTTP_PAGE, HTTP_LIVE, HTTP_REDIRECT, HTTP_BAD,
-               HTTP_GALLERY, HTTP_API } http_route_t;
+               HTTP_GALLERY, HTTP_API, HTTP_GALLERY_CSS } http_route_t;
 
 // Routes a request from the first len bytes of buf. Only the request line is
 // examined. HTTP_INCOMPLETE = header not terminated yet (read more);
 // HTTP_BAD = not HTTP or header larger than HTTP_MAX_HEADER (drop the
-// connection). GET /recordings -> GALLERY, any method on /api or /api/... -> API,
+// connection). GET /recordings -> GALLERY, GET /recordings.css -> GALLERY_CSS,
+// any method on /api or /api/... -> API,
 // GET / -> PAGE, GET /live -> LIVE, anything else -> REDIRECT (the caller
 // answers 404 instead when the captive portal is off, i.e. client mode).
 // Never reads past len; tolerates arbitrary binary input.

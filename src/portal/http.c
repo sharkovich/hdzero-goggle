@@ -57,6 +57,8 @@ http_route_t http_route(const char *buf, size_t len) {
         return HTTP_REDIRECT;
     if (plen == 11 && memcmp(buf + ps, "/recordings", 11) == 0)
         return HTTP_GALLERY;
+    if (plen == 15 && memcmp(buf + ps, "/recordings.css", 15) == 0)
+        return HTTP_GALLERY_CSS;
     if (plen == 1)
         return HTTP_PAGE;
     if (plen == 5 && memcmp(buf + ps, "/live", 5) == 0)

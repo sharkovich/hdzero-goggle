@@ -366,6 +366,13 @@ static bool conn_route(Conn *c) {
         c->body_len = portal_gallery_html_len;
         c->state = CONN_SENDING;
         break;
+    case HTTP_GALLERY_CSS:
+        n = http_write_head(c->head, sizeof(c->head), 200, "text/css; charset=utf-8",
+                            (long long)portal_gallery_css_len, "");
+        c->body = portal_gallery_css;
+        c->body_len = portal_gallery_css_len;
+        c->state = CONN_SENDING;
+        break;
     case HTTP_API:
         n = conn_api(c);
         if (n == -2) {

@@ -1,5 +1,6 @@
 // Dev aid: host-side server for the recordings gallery. Blocking, one
-// connection at a time. Serves GET /recordings from src/portal/www/recordings.html
+// connection at a time. Serves GET /recordings and /recordings.css from
+// src/portal/www/recordings.html / recordings.css
 // (read per request, so page edits need no rebuild) and /api/* through
 // api_handle; everything else 404. Env: HDZ_REC_DIR, HDZ_NOW_RECORDING.
 //   make dev_server && HDZ_REC_DIR=/tmp/rec ./dev_server -p 8080
@@ -20,9 +21,11 @@
 #include "pin.h"
 
 #define PAGE_PATH "../../src/portal/www/recordings.html"
+#define CSS_PATH  "../../src/portal/www/recordings.css"
 #define REQ_CAP   (HTTP_MAX_HEADER + API_MAX_BODY + 1)
 
 static char g_page_path[4096 + 64];
+static char g_css_path[4096 + 64];
 
 static uint32_t now_ms(void) {
     struct timespec ts;
@@ -58,8 +61,9 @@ static void send_error(int fd, int status, const char *code) {
     send_simple(fd, status, "application/json", body, (size_t)n);
 }
 
-static void serve_page(int fd) {
-    FILE *f = fopen(g_page_path, "rb");
+// Read from disk on every request, so edits show up on reload.
+static void serve_file(int fd, const char *path, const char *content_type) {
+    FILE *f = fopen(path, "rb");
     if (f == NULL) {
         send_error(fd, 500, "io");
         return;
@@ -80,7 +84,7 @@ static void serve_page(int fd) {
         len += n;
     }
     fclose(f);
-    send_simple(fd, 200, "text/html; charset=utf-8", buf, len);
+    send_simple(fd, 200, content_type, buf, len);
     free(buf);
 }
 
@@ -160,7 +164,9 @@ static void handle(int fd, api_ctx_t *api) {
             return;
     }
     if (route == HTTP_GALLERY)
-        serve_page(fd);
+        serve_file(fd, g_page_path, "text/html; charset=utf-8");
+    else if (route == HTTP_GALLERY_CSS)
+        serve_file(fd, g_css_path, "text/css; charset=utf-8");
     else
         send_error(fd, 404, "not_found");
 }
@@ -186,8 +192,10 @@ int main(int argc, char *argv[]) {
         if (slash)
             *slash = 0;
         snprintf(g_page_path, sizeof g_page_path, "%s/%s", self, PAGE_PATH);
+        snprintf(g_css_path, sizeof g_css_path, "%s/%s", self, CSS_PATH);
     } else {
         snprintf(g_page_path, sizeof g_page_path, "%s", PAGE_PATH);
+        snprintf(g_css_path, sizeof g_css_path, "%s", CSS_PATH);
     }
 
     const char *rec_dir = getenv("HDZ_REC_DIR") ? getenv("HDZ_REC_DIR") : "/mnt/extsd/DCIM/100HDZRO";
