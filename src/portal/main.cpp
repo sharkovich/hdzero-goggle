@@ -155,7 +155,8 @@ static ssize_t send_some(int fd, const void *buf, size_t len) {
 }
 
 // Throttle hook for file downloads: how many bytes c may read from the SD now
-// (spec: cap here if downloads starve /live). Currently unlimited.
+// (spec: cap here if downloads starve /live). 0 = not now: the download pauses
+// until tick() re-arms it. Currently unlimited.
 static size_t download_budget(Conn *c, size_t want) {
     return want;
 }
@@ -199,22 +200,38 @@ static bool conn_flush(Conn *c) {
             }
             c->body_off += n;
         }
+        // At most one SD read per callback, so the scheduler round-robins
+        // downloads with /live viewers, RTSP ingest and DNS.
+        bool did_read = false;
         while (c->file_fd >= 0 && (c->file_left > 0 || c->chunk_off < c->chunk_len)) {
             if (c->chunk_off == c->chunk_len) {
+                if (did_read) {
+                    if (!c->want_write)
+                        conn_interest(c, true);
+                    return true; // yield; continue on the next writable callback
+                }
                 if (c->chunk == NULL && (c->chunk = (uint8_t *)malloc(FILE_CHUNK)) == NULL) {
                     conn_close(c);
                     return false;
                 }
                 size_t want = c->file_left < FILE_CHUNK ? (size_t)c->file_left : FILE_CHUNK;
                 want = download_budget(c, want);
+                if (want == 0) {
+                    if (c->want_write)
+                        conn_interest(c, false); // paused; tick() re-arms
+                    return true;
+                }
                 ssize_t r;
                 do
                     r = read(c->file_fd, c->chunk, want); // bounded, blocking SD read
                 while (r < 0 && errno == EINTR);
-                if (r <= 0) { // error, or file shrank under us
+                if (r <= 0) {
+                    printf("http: download %d ended early (%s)\n", c->fd,
+                           r < 0 ? strerror(errno) : "file shorter than expected");
                     conn_close(c);
                     return false;
                 }
+                did_read = true;
                 c->chunk_len = (size_t)r;
                 c->chunk_off = 0;
                 c->file_left -= (uint64_t)r;
@@ -225,7 +242,8 @@ static bool conn_flush(Conn *c) {
                 return false;
             }
             if (n == 0) {
-                conn_interest(c, true);
+                if (!c->want_write)
+                    conn_interest(c, true);
                 return true;
             }
             c->chunk_off += (size_t)n;
@@ -680,8 +698,12 @@ static void tick(void *) {
 
     for (int i = 0; i < MAX_CONNS; i++) {
         Conn *c = g_conns[i];
-        if (c != NULL && c->state != CONN_LIVE && now - c->since_ms > REQUEST_IDLE_MS)
+        if (c == NULL || c->state == CONN_LIVE)
+            continue;
+        if (now - c->since_ms > REQUEST_IDLE_MS)
             conn_close(c);
+        else if (c->state == CONN_SENDING && c->file_fd >= 0 && !c->want_write)
+            conn_interest(c, true); // resume a download paused by download_budget()
     }
     g_env->taskScheduler().scheduleDelayedTask(TICK_US, tick, NULL);
 }
