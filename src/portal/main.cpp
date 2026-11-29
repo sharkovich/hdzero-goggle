@@ -1,5 +1,7 @@
-// portal: captive-portal DNS + HTTP server for the goggle's WiFi AP mode.
-// Serves the viewer page and remuxes rtspLive's H.264 stream into fMP4 for
+// portal: live-view web server for the goggle's WiFi, plus captive portal in
+// AP mode. With -i <ip> (AP mode) it also answers every DNS name with <ip> and
+// redirects unknown paths there; without -i (client mode) it serves only the
+// viewer and 404s everything else. Serves the viewer page and remuxes rtspLive's H.264 stream into fMP4 for
 // /live viewers. Single-threaded on the live555 scheduler.
 #include <arpa/inet.h>
 #include <errno.h>
@@ -60,6 +62,7 @@ struct Conn {
 static UsageEnvironment *g_env;
 static char g_ip_str[INET_ADDRSTRLEN];
 static uint32_t g_ip; // network byte order
+static bool g_captive; // -i given: DNS hijack + redirects (AP mode)
 static std::string g_url;
 static Conn *g_conns[MAX_CONNS];
 static fanout_t *g_fanout;
@@ -212,7 +215,8 @@ static bool conn_route(Conn *c) {
         c->state = CONN_SENDING;
         break;
     case HTTP_REDIRECT:
-        n = http_write_redirect(c->head, sizeof(c->head), g_ip_str);
+        n = g_captive ? http_write_redirect(c->head, sizeof(c->head), g_ip_str)
+                      : http_write_not_found(c->head, sizeof(c->head));
         c->state = CONN_SENDING;
         break;
     case HTTP_LIVE:
@@ -560,7 +564,7 @@ static int listen_socket(int type, uint16_t port) {
 }
 
 static void usage(const char *argv0) {
-    fprintf(stderr, "usage: %s -i <goggle-ipv4>\n", argv0);
+    fprintf(stderr, "usage: %s [-i <goggle-ipv4>]   (-i enables the captive portal)\n", argv0);
     exit(2);
 }
 
@@ -573,11 +577,16 @@ int main(int argc, char *argv[]) {
         else
             usage(argv[0]);
     }
-    struct in_addr addr;
-    if (ip == NULL || optind != argc || inet_pton(AF_INET, ip, &addr) != 1)
+    if (optind != argc)
         usage(argv[0]);
-    g_ip = addr.s_addr;
-    inet_ntop(AF_INET, &addr, g_ip_str, sizeof(g_ip_str));
+    if (ip != NULL) {
+        struct in_addr addr;
+        if (inet_pton(AF_INET, ip, &addr) != 1)
+            usage(argv[0]);
+        g_captive = true;
+        g_ip = addr.s_addr;
+        inet_ntop(AF_INET, &addr, g_ip_str, sizeof(g_ip_str));
+    }
 
     setvbuf(stdout, NULL, _IOLBF, 0);
     signal(SIGPIPE, SIG_IGN);
@@ -600,21 +609,28 @@ int main(int argc, char *argv[]) {
     }
     session_init(&g_session);
 
-    int dns = listen_socket(SOCK_DGRAM, 53);
-    if (dns < 0) {
-        printf("portal: dns :53: %s\n", strerror(errno));
-        return 1;
+    int dns = -1;
+    if (g_captive) {
+        dns = listen_socket(SOCK_DGRAM, 53);
+        if (dns < 0) {
+            printf("portal: dns :53: %s\n", strerror(errno));
+            return 1;
+        }
     }
     int http = listen_socket(SOCK_STREAM, 80);
     if (http < 0) {
         printf("portal: http :80: %s\n", strerror(errno));
         return 1;
     }
-    sched->turnOnBackgroundReadHandling(dns, dns_io, (void *)(intptr_t)dns);
+    if (dns >= 0)
+        sched->turnOnBackgroundReadHandling(dns, dns_io, (void *)(intptr_t)dns);
     sched->turnOnBackgroundReadHandling(http, http_accept, (void *)(intptr_t)http);
     sched->scheduleDelayedTask(TICK_US, tick, NULL);
 
-    printf("portal: ip %s, source %s\n", g_ip_str, g_url.c_str());
+    if (g_captive)
+        printf("portal: captive portal on, ip %s, source %s\n", g_ip_str, g_url.c_str());
+    else
+        printf("portal: web viewer only, source %s\n", g_url.c_str());
     g_env->taskScheduler().doEventLoop(); // does not return
     return 0;
 }

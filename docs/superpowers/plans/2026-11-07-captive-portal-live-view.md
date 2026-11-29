@@ -478,7 +478,7 @@ git commit -m "feat(portal): MSE viewer page"
   class RtspSource;   // RtspSource::open(UsageEnvironment&, const char *url, RtspSourceCallbacks) -> RtspSource*
                       // RtspSource::close(RtspSource*)  (safe to call any time)
   ```
-- CLI: `portal -i <goggle-ip>`; exits with usage on missing/invalid IP.
+- CLI: `portal [-i <goggle-ip>]`; `-i` enables the captive portal (DNS + redirects, AP mode); without it, web viewer only and unknown paths 404 (client mode). Exits with usage on an invalid IP.
 
 - [ ] **Step 1: `rtspLive` stops binding port 80**
 
@@ -531,7 +531,7 @@ No code unless a check fails (then fix in the owning task's files and re-run its
 - [ ] **Step 5: Resilience:** `ssh` in (SSH enabled), `killall rtspLive` → page shows `Waiting for video…`; restart via `/mnt/app/app/record/rtspLive &` → video recovers. `killall portal` → RTSP in VLC keeps playing.
 - [ ] **Step 6: Menu round-trip:** enter and leave the goggle menu while watching. The live encoder output is fixed 1280x720, so entering the menu is expected to cause a stall/encoder restart (page shows `Waiting for video…` for up to ~10 s, then recovers on its own), not a resolution change.
 - [ ] **Step 7: Encoder idle:** close the page, wait >10 s; `cat /tmp/portal.log` shows the RTSP session closed.
-- [ ] **Step 8: Mode switch:** WiFi → Client mode, Apply → `pidof portal` returns nothing.
+- [ ] **Step 8: Client mode:** WiFi → Client mode, Apply → `pidof portal` returns one PID; `/tmp/portal.log` says `web viewer only`; from a device on the same network `http://<goggle-ip>/` plays video, `curl -si http://<goggle-ip>/anything` → `404`, `dig @<goggle-ip> example.com` times out (nothing on :53). Switch back to AP → captive portal works again.
 - [ ] **Step 9: Long watch:** watch ≥ 3 minutes; no periodic skips, latency does not grow.
 - [ ] **Step 10: Phone lock/unlock:** lock the phone, unlock, reload the page within 10 s; the viewer recovers without pilot action.
 - [ ] **Step 11: Two phones:** two phones watch at the same time.

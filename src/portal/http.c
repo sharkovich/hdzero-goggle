@@ -89,6 +89,12 @@ int http_write_redirect(char *out, size_t cap, const char *ip) {
                      ip);
 }
 
+int http_write_not_found(char *out, size_t cap) {
+    return write_fmt(out, cap,
+                     "HTTP/1.1 404 Not Found\r\nCache-Control: no-store\r\n"
+                     "Content-Length: 0\r\nConnection: close\r\n\r\n");
+}
+
 int http_write_page_head(char *out, size_t cap, size_t body_len) {
     return write_fmt(out, cap,
                      "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n"

@@ -39,6 +39,16 @@ int main(void) {
     assert(strstr(s, "-i '1.2.3.4'\\''x'"));
     free(s);
 
+    // Client mode: web server only, no captive-portal IP.
+    char *buf = NULL;
+    size_t blen = 0;
+    FILE *fp = open_memstream(&buf, &blen);
+    assert(fp);
+    assert(wifi_write_portal_cmd(fp, NULL) == 0);
+    fclose(fp);
+    assert(strcmp(buf, "/mnt/app/app/record/portal > /tmp/portal.log 2>&1 &\n") == 0);
+    free(buf);
+
     strcpy(w.ip_addr, "192.168.2.122");
     char *d = render(wifi_ap_write_dhcp_conf, &w);
     assert(strstr(d, "start\t192.168.2.100\n"));

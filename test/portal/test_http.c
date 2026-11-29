@@ -28,6 +28,7 @@ static void check_writer(int n, const char *buf, const char *want, int (*retry)(
 static int redir(char *o, size_t c, void *a) { return http_write_redirect(o, c, (const char *)a); }
 static int page(char *o, size_t c, void *a) { return http_write_page_head(o, c, *(size_t *)a); }
 static int live(char *o, size_t c, void *a) { return http_write_live_head(o, c, (const char *)a); }
+static int notfound(char *o, size_t c, void *a) { (void)a; return http_write_not_found(o, c); }
 
 int main(void) {
     CHECK(http_route("GET / HTTP/1.1\r\nHost: x\r\n", 25) == HTTP_INCOMPLETE);
@@ -80,6 +81,13 @@ int main(void) {
                  "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nCache-Control: no-store\r\n"
                  "X-Codec: avc1.4d401f\r\nConnection: close\r\n\r\n",
                  live, (void *)codec);
+
+    // Web-only (client mode) answer for unknown paths.
+    n = http_write_not_found(out, sizeof out);
+    check_writer(n, out,
+                 "HTTP/1.1 404 Not Found\r\nCache-Control: no-store\r\n"
+                 "Content-Length: 0\r\nConnection: close\r\n\r\n",
+                 notfound, NULL);
 
     // Absurdly long input is refused, not truncated.
     char longip[1000];

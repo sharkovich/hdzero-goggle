@@ -15,8 +15,15 @@ int wifi_ap_write_start_script(FILE *fp, const wifi_t *wifi) {
     fprintf(fp, "hostapd /tmp/hostapd.conf&\n");
     fprintf(fp, "udhcpd /tmp/udhcpd.conf&\n");
     fprintf(fp, "/mnt/app/app/record/rtspLive > /tmp/rtspLive.log 2>&1 &\n");
-    fprintf(fp, PORTAL_BIN " -i ");
-    str_write_shell_arg(fp, wifi->ip_addr);
+    return wifi_write_portal_cmd(fp, wifi->ip_addr);
+}
+
+int wifi_write_portal_cmd(FILE *fp, const char *ip) {
+    fprintf(fp, PORTAL_BIN);
+    if (ip) {
+        fprintf(fp, " -i ");
+        str_write_shell_arg(fp, ip);
+    }
     fprintf(fp, " > /tmp/portal.log 2>&1 &\n");
     return ferror(fp) ? -1 : 0;
 }

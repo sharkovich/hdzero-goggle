@@ -188,6 +188,7 @@ static void page_wifi_update_services() {
         }
 
         fprintf(fp, "/mnt/app/app/record/rtspLive > /tmp/rtspLive.log 2>&1 &\n");
+        wifi_write_portal_cmd(fp, NULL); // web viewer only, no captive portal
 
         fclose(fp);
         system_exec("chmod +x " WIFI_STA_ON);

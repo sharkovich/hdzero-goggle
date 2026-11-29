@@ -34,7 +34,8 @@ is bound to the WiFi network. That page plays the live feed in the browser.
 - Optimising for many simultaneous viewers.
 - The pilot's own phone / any special pilot UX.
 - Audio.
-- Client (STA) mode. Nothing changes there.
+- Captive portal in client (STA) mode. Client mode only gets the plain web
+  viewer (see "Client mode" below); no DNS or redirects there.
 - Anything on the page besides the video (no OSD, no controls, no branding
   beyond a page title).
 
@@ -94,7 +95,14 @@ phone ──HTTP:80──▶ portal ── RTSP 127.0.0.1:8554 ──▶ rtspLiv
                      └─ anything else → 302 redirect to http://<goggle-ip>/
 ```
 
-Only active in AP mode, whenever WiFi is enabled in AP mode. No new user setting.
+Runs whenever WiFi is enabled. No new user setting.
+
+- **AP mode** (`portal -i <goggle-ip>`): full captive portal: DNS on :53
+  answers every name with the goggle IP, unknown paths 302 to it.
+- **Client mode** (`portal`, no `-i`): web viewer only. No DNS socket (must
+  not hijack names on someone else's network), unknown paths get `404`.
+  Viewers browse to `http://<goggle-ip>/` themselves. Exposure on that network
+  is the same as the existing RTSP on 8554: the live feed, nothing else.
 
 ### 1. Network side (AP start script, `src/ui/page_wifi.c`)
 
