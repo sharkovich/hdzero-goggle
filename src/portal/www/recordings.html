@@ -97,72 +97,51 @@
     }).catch(function (e) { if (e.message !== 'auth') say('Connection problem'); });
   }
 
-  function card(c) {
-    var f = c.file, isTs = String(c.ext).toLowerCase() === 'ts';
-    var d = el('div', 'card');
-    if (c.has_thumb) {
-      var im = el('img', 'thumb');
-      im.loading = 'lazy'; im.alt = '';
-      im.onerror = function () { im.style.visibility = 'hidden'; };
-      im.src = url(f) + '/thumb';
-      d.appendChild(im);
-    } else d.appendChild(el('div', 'thumb'));
-    var inf = el('div', 'info');
-    var n = el('div', 'name', f);
-    if (c.recording) n.appendChild(el('span', 'badge rec', 'REC'));
-    else if (c.hot) n.appendChild(el('span', 'badge hot', 'hot'));
-    inf.appendChild(n);
-    var m = size(c.size), w = when(c.mtime);
-    if (w) m += ' · ' + w;
-    if (c.stars && c.stars.length) m += ' · ★' + c.stars.length;
-    inf.appendChild(el('div', 'meta', m));
-    var a = el('div', 'acts');
-    if (c.recording) {
-      a.appendChild(link('Watch live', '/'));
-    } else {
-      a.appendChild(btn('Play', function () { play(c, d, isTs); }));
-      a.appendChild(link('Download', url(f) + '?download=1', true));
-      a.appendChild(btn(c.hot ? 'Unmark hot' : 'Mark hot', function () {
-        if (c.hot && !confirm('Unmark ' + f + '? Unmarked clips can be deleted automatically when the card fills.')) return;
-        mutate(url(f) + '/hot', 'POST', { hot: !c.hot });
-      }));
-      a.appendChild(btn('Delete', function () {
-        if (confirm('Delete ' + f + '?')) mutate(url(f), 'DELETE');
-      }, 'del'));
-    }
-    inf.appendChild(a);
-    d.appendChild(inf);
-    return d;
+  var sel = null;   // selected tile element
+  function select(t) {
+    if (sel) sel.classList.remove('selected');
+    sel = t;
+    if (t) t.classList.add('selected');
   }
 
-  function play(c, after, isTs) {
-    var old = document.getElementById('player');
-    if (old) { var v0 = old.querySelector('video'); if (v0) v0.pause(); old.remove(); }
-    var p = el('div'); p.id = 'player';
-    function fallback() {
-      p.textContent = '';
-      p.appendChild(el('div', '', "This browser can't play this clip — download it instead"));
-      var a = el('div', 'acts');
-      a.appendChild(link('Download', url(c.file) + '?download=1', true));
-      a.appendChild(btn('Close', function () { p.remove(); }));
-      p.appendChild(a);
-    }
-    if (isTs) { fallback(); }
-    else {
-      var v = el('video');
-      v.controls = true; v.setAttribute('playsinline', ''); v.autoplay = true;
-      v.onerror = fallback;
-      v.src = url(c.file);
-      p.appendChild(v);
-      var s = el('div'); s.id = 'stars';
-      (c.stars || []).forEach(function (t) {
-        s.appendChild(btn('★ ' + mmss(t), function () { v.currentTime = t; v.play(); }));
-      });
-      s.appendChild(btn('Close', function () { v.pause(); p.remove(); }));
-      p.appendChild(s);
-    }
-    after.parentNode.insertBefore(p, after.nextSibling);
-    p.scrollIntoView({ block: 'nearest' });
+  // Second tap: live view, download (.ts can't play in browsers) or player.
+  function activate(c) {
+    if (c.recording) { location.href = '/'; return; }
+    if (String(c.ext).toLowerCase() === 'ts') { location.href = url(c.file) + '?download=1'; return; }
+    say('Play ' + c.file);
+  }
+
+  function menu(c) {}
+
+  function tile(c) {
+    var f = c.file, isTs = String(c.ext).toLowerCase() === 'ts';
+    var t = el('div', 'recording');
+    t.dataset.file = f;
+    var th = el('div', 'thumbnail');
+    if (c.has_thumb) th.style.backgroundImage = 'url("' + url(f) + '/thumb")';
+    t.appendChild(th);
+    var top = el('div', 'topbar');
+    if (c.recording) top.appendChild(el('div', 'indicator rec', 'REC'));
+    if (c.hot) top.appendChild(el('div', 'indicator hot', '\u2668'));
+    if (c.stars && c.stars.length) top.appendChild(el('div', 'indicator star', '\u2605' + c.stars.length));
+    t.appendChild(top);
+    var bot = el('div', 'bottombar');
+    bot.appendChild(el('div', 'name', f));
+    var m = size(c.size), w = when(c.mtime);
+    if (w) m += ' \u00b7 ' + w;
+    bot.appendChild(el('div', 'meta', m));
+    t.appendChild(bot);
+    var pl = el('div', 'play' + (c.recording || isTs ? '' : ' icon'));
+    pl.appendChild(el('span', '', c.recording ? 'Watch live' : isTs ? 'Download to play' : '\u25b6'));
+    t.appendChild(pl);
+    var mb = btn('\u22ee', function (e) { e.stopPropagation(); menu(c); }, 'more-menu');
+    mb.setAttribute('aria-label', 'Actions for ' + f);
+    t.appendChild(mb);
+    t.onclick = function (e) {
+      e.stopPropagation();
+      if (sel === t) activate(c); else select(t);
+    };
+    return t;
   }
 
   function render(j) {
@@ -173,11 +152,16 @@
       bar.hidden = false;
       bar.firstChild.style.width = Math.min(100, Math.max(0, used * 100 / s.total_bytes)) + '%';
     }
+    sel = null;
     main.textContent = '';
     var list = j.recordings || [];
-    if (!list.length) main.appendChild(el('div', 'meta', 'No recordings'));
-    list.forEach(function (c) { main.appendChild(card(c)); });
+    if (!list.length) { main.appendChild(el('div', 'empty', 'No recordings')); return; }
+    var g = el('div', 'container'); g.id = 'grid';
+    list.forEach(function (c) { g.appendChild(tile(c)); });
+    main.appendChild(g);
   }
+
+  document.addEventListener('click', function () { select(null); });
 
   function load() {
     api('/api/recordings').then(function (r) {
