@@ -11,11 +11,13 @@
 <div id="bar" hidden><i></i></div>
 <div id="msg"></div>
 <div id="main"></div>
+<div id="sheet" hidden><div class="panel"></div></div>
 <script>
 (function () {
   'use strict';
   var main = document.getElementById('main'), msg = document.getElementById('msg');
   var stor = document.getElementById('stor'), bar = document.getElementById('bar');
+  var sheet = document.getElementById('sheet'), panel = sheet.firstChild;
   var MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
   function el(tag, cls, text) {
@@ -88,7 +90,7 @@
 
   function mutate(p, method, body) {
     api(p, method, body).then(function (r) {
-      if (r.ok) { say(''); load(); return; }
+      if (r.ok) { say(''); closeSheet(); select(null); load(); return; }
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (r.status === 409 && j.error === 'exists') say('A clip with that name already exists');
         else if (r.status === 409 && j.error === 'recording') say('That clip is still recording');
@@ -111,7 +113,30 @@
     say('Play ' + c.file);
   }
 
-  function menu(c) {}
+  function closeSheet() { sheet.hidden = true; panel.textContent = ''; }
+
+  function openSheet(c) {
+    var f = c.file;
+    panel.textContent = '';
+    panel.appendChild(el('div', 'title', f));
+    function add(b) { var o = b.onclick; b.onclick = function (e) { closeSheet(); if (o) o(e); }; panel.appendChild(b); }
+    if (c.recording) add(link('Watch live', '/'));
+    else {
+      add(link('Download', url(f) + '?download=1', true));
+      add(btn(c.hot ? 'Unmark hot' : 'Mark hot', function () {
+        if (c.hot && !confirm('Unmark ' + f + '? Unmarked clips can be deleted automatically when the card fills.')) return;
+        mutate(url(f) + '/hot', 'POST', { hot: !c.hot });
+      }));
+      add(btn('Delete', function () {
+        if (confirm('Delete ' + f + '?')) mutate(url(f), 'DELETE');
+      }, 'del'));
+    }
+    sheet.hidden = false;
+  }
+  var menu = openSheet;
+
+  sheet.onclick = function (e) { e.stopPropagation(); if (e.target === sheet) closeSheet(); };
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSheet(); });
 
   function tile(c) {
     var f = c.file, isTs = String(c.ext).toLowerCase() === 'ts';

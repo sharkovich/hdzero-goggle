@@ -237,3 +237,64 @@ input {
   color: #ccc;
   font-size: 0.75rem;
 }
+
+/* ---- actions sheet ------------------------------------------------------ */
+
+#sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  background: rgb(0 0 0 / 50%);
+  animation: fade 0.15s ease-out;
+}
+
+#sheet[hidden] {
+  display: none;
+}
+
+#sheet .panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-width: 480px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom));
+  border-radius: 0.66rem 0.66rem 0 0;
+  background: #48233C;
+  animation: up 0.2s ease-out;
+}
+
+#sheet .title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #ccc;
+  font-size: 0.9rem;
+  padding-bottom: 0.25rem;
+}
+
+#sheet .panel button,
+#sheet .panel a.btn {
+  justify-content: center;
+  min-height: 48px;
+  font-size: 1rem;
+  background: rgb(0 0 0 / 25%);
+  border-color: #40376E;
+}
+
+#sheet .panel .del {
+  color: #ff5a66;
+  border-color: #E50415;
+}
+
+@keyframes fade {
+  from { opacity: 0; }
+}
+
+@keyframes up {
+  from { transform: translateY(100%); }
+}
