@@ -95,6 +95,51 @@ int main(void) {
     longip[sizeof longip - 1] = 0;
     CHECK(http_write_redirect(out, sizeof out, longip) == -1);
 
+    // Routes added for the recordings gallery / API.
+    CHECK(http_route(R("GET /recordings HTTP/1.1\r\n\r\n")) == HTTP_GALLERY);
+    CHECK(http_route(R("GET /recordings?x HTTP/1.1\r\n\r\n")) == HTTP_GALLERY);
+    CHECK(http_route(R("HEAD /recordings HTTP/1.1\r\n\r\n")) == HTTP_REDIRECT);
+    CHECK(http_route(R("GET /recordingsx HTTP/1.1\r\n\r\n")) == HTTP_REDIRECT);
+    CHECK(http_route(R("DELETE /api/recordings/a.mp4 HTTP/1.1\r\n\r\n")) == HTTP_API);
+    CHECK(http_route(R("POST /api/auth HTTP/1.1\r\n\r\n")) == HTTP_API);
+    CHECK(http_route(R("GET /apix HTTP/1.1\r\n\r\n")) == HTTP_REDIRECT);
+
+    http_req_t q;
+    const char *rq = "POST /api/auth?a=1 HTTP/1.1\r\nHost: x\r\ncontent-length: 14\r\n"
+                     "Cookie: a=b; hdz_session=abc\r\nX-HDZ: 1\r\nRange: bytes=0-9\r\n"
+                     "Authorization: Bearer tok\r\n\r\n{\"pin\":\"1234\"}";
+    CHECK(http_parse_request(rq, strlen(rq), &q) == 0);
+    CHECK(q.method == HTTP_POST && strcmp(q.path, "/api/auth") == 0 && strcmp(q.query, "a=1") == 0);
+    CHECK(q.content_length == 14 && q.x_hdz);
+    CHECK(strcmp(q.cookie, "a=b; hdz_session=abc") == 0);
+    CHECK(strcmp(q.authorization, "Bearer tok") == 0 && strcmp(q.range, "bytes=0-9") == 0);
+    CHECK(q.header_len == strlen(rq) - 14);
+    CHECK(http_parse_request(R("GET /api HTTP/1.1\r\nHost: x\r\n"), &q) == 1);
+    CHECK(http_parse_request(R("GET /api HTTP/1.1\r\nX-HDZ: 0\r\n\r\n"), &q) == 0 && !q.x_hdz);
+    CHECK(http_parse_request(R("GET /api HTTP/1.1\r\nContent-Length: 1x\r\n\r\n"), &q) == 0 && q.content_length == -2);
+    CHECK(http_parse_request(R("PUT /api HTTP/1.1\r\n\r\n"), &q) == 0 && q.method == HTTP_OTHER);
+    CHECK(http_parse_request(R("\x16\x03garbage\r\n\r\n"), &q) == -1);
+
+    uint64_t f, l;
+    CHECK(http_parse_range("bytes=0-9", 100, &f, &l) == HTTP_RANGE_OK && f == 0 && l == 9);
+    CHECK(http_parse_range("bytes=90-", 100, &f, &l) == HTTP_RANGE_OK && f == 90 && l == 99);
+    CHECK(http_parse_range("bytes=-10", 100, &f, &l) == HTTP_RANGE_OK && f == 90 && l == 99);
+    CHECK(http_parse_range("bytes=50-500", 100, &f, &l) == HTTP_RANGE_OK && l == 99);
+    CHECK(http_parse_range("bytes=100-", 100, &f, &l) == HTTP_RANGE_UNSAT);
+    CHECK(http_parse_range("bytes=0-1,5-6", 100, &f, &l) == HTTP_RANGE_NONE);
+    CHECK(http_parse_range("bytes=9-1", 100, &f, &l) == HTTP_RANGE_NONE);
+    CHECK(http_parse_range("", 100, &f, &l) == HTTP_RANGE_NONE);
+    CHECK(http_parse_range("bytes=0-", 0, &f, &l) == HTTP_RANGE_UNSAT);
+
+    n = http_write_head(out, sizeof out - 1, 206, "video/mp4", 10, "Content-Range: bytes 0-9/100\r\n");
+    out[n > 0 ? n : 0] = 0;
+    CHECK(n > 0 && memcmp(out, "HTTP/1.1 206 Partial Content\r\n", 30) == 0);
+    CHECK(strstr(out, "Content-Length: 10\r\n") && strstr(out, "Connection: close\r\n\r\n"));
+    n = http_write_head(out, sizeof out - 1, 204, NULL, -1, "");
+    out[n > 0 ? n : 0] = 0;
+    CHECK(n > 0 && !strstr(out, "Content-Length") && !strstr(out, "Content-Type"));
+    CHECK(http_write_head(out, 20, 200, "text/plain", 0, "") == -1);
+
     printf("PASS test_http\n");
     return 0;
 }
