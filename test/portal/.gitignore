@@ -6,3 +6,4 @@ test_http
 test_fanout
 test_session
 test_auth
+test_recordings
