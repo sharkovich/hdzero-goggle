@@ -177,7 +177,30 @@ static void test_list_no_dir(void) {
     rec_current_t cur = none();
     char *json = NULL;
     size_t len = 0;
-    CHECK(rec_list_json("/nonexistent/dir/for/hdz", &cur, &json, &len) == REC_NO_DIR);
+    CHECK(rec_list_json("/hdz-nonexistent-xyz/DCIM/100HDZRO", &cur, &json, &len) == REC_NO_DIR);
+}
+
+/* Missing rec dir under a mounted (non-root-device) ancestor = card without folder yet. */
+static void test_list_missing_subdir_on_mount(void) {
+    fresh();
+    struct stat a, r;
+    CHECK(stat(g_dir, &a) == 0 && stat("/", &r) == 0);
+    if (a.st_dev == r.st_dev) {
+        printf("SKIP test_list_missing_subdir_on_mount (tmp dir is on the root filesystem)\n");
+        cleanup();
+        return;
+    }
+    char p[700];
+    snprintf(p, sizeof p, "%s/DCIM/100HDZRO", g_dir);
+    rec_current_t cur = none();
+    char *json = NULL;
+    size_t len = 0;
+    CHECK(rec_list_json(p, &cur, &json, &len) == REC_OK);
+    CHECK(strstr(json, "\"recordings\":[]") != NULL);
+    CHECK(strstr(json, "\"storage\":{\"free_bytes\":") != NULL);
+    free(json);
+    cleanup();
+    printf("PASS test_list_missing_subdir_on_mount\n");
 }
 
 static void test_current_named(void) {
@@ -334,6 +357,7 @@ int main(void) {
     test_list_basic();
     test_list_symlink_skipped();
     test_list_no_dir();
+    test_list_missing_subdir_on_mount();
     test_current_named();
     test_current_after_rollover();
     test_delete();

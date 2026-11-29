@@ -188,7 +188,7 @@ static void test_csrf(void) {
 
 static void test_list_no_sd(void) {
     fresh();
-    api_init(&g_ctx, det_rnd, "/nonexistent/hdz/dir", g_now, PIN);
+    api_init(&g_ctx, det_rnd, "/hdz-nonexistent-xyz/DCIM/100HDZRO", g_now, PIN);
     char tok[AUTH_TOKEN_HEX + 1], h[512];
     login(tok);
     hdr_bearer(h, sizeof h, tok, "");
@@ -311,6 +311,29 @@ static void test_recording_locked(void) {
     printf("PASS test_recording_locked\n");
 }
 
+static void test_head_errors_no_body(void) {
+    fresh();
+    char tok[AUTH_TOKEN_HEX + 1], h[512];
+    login(tok);
+    touch("hdz_0001.mp4", 100);
+    put(g_now, "hdz_0001.mp4\n");
+    hdr_bearer(h, sizeof h, tok, "");
+    api_resp_t r = call("HEAD", "/api/recordings/hdz_0009.mp4", h, NULL, 2000);
+    CHECK(r.status == 404 && r.body == NULL && r.body_len == 0 && r.head_only);
+    char head[512];
+    CHECK(api_write_head(&r, head, sizeof head) > 0);
+    CHECK(has(head, "Content-Length: 21\r\n"));
+    api_resp_free(&r);
+    r = call("HEAD", "/api/recordings/hdz_0001.mp4", h, NULL, 2000);
+    CHECK(r.status == 409 && r.body == NULL && r.body_len == 0 && r.head_only && r.fd < 0);
+    api_resp_free(&r);
+    r = call("HEAD", "/api/recordings/hdz_0001.mp4", "", NULL, 2000);
+    CHECK(r.status == 401 && r.body == NULL && r.head_only);
+    api_resp_free(&r);
+    cleanup();
+    printf("PASS test_head_errors_no_body\n");
+}
+
 static void test_hot_and_delete(void) {
     fresh();
     char tok[AUTH_TOKEN_HEX + 1], hx[512];
@@ -419,6 +442,7 @@ int main(void) {
     test_head();
     test_hostile_paths();
     test_recording_locked();
+    test_head_errors_no_body();
     test_hot_and_delete();
     test_logout();
     test_unknown_and_method();

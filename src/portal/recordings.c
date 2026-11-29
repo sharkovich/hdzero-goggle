@@ -215,11 +215,33 @@ static void sb_add(sb_t *s, const char *fmt, ...) {
 
 rec_status_t rec_list_json(const char *dir, const rec_current_t *cur, char **json, size_t *len) {
     DIR *d = opendir(dir);
-    if (!d) return REC_NO_DIR;
     entry_t *v = NULL;
     size_t n = 0, cap = 0;
+    const char *vfs_path = dir;
+    char anc[PATH_MAX];
+    if (!d) {
+        /* Missing rec dir: a freshly formatted card has no DCIM/100HDZRO yet. If the nearest
+         * existing ancestor lives on another device than "/", it is a mounted card with no
+         * folder yet (empty list); otherwise there is no card. */
+        if (strlen(dir) >= sizeof anc) return REC_NO_DIR;
+        strcpy(anc, dir);
+        struct stat as, rs;
+        for (;;) {
+            if (stat(anc, &as) == 0) break;
+            char *sl = strrchr(anc, '/');
+            if (!sl) return REC_NO_DIR;
+            if (sl == anc) {
+                if (anc[1] == 0) return REC_NO_DIR;
+                anc[1] = 0;
+            } else {
+                *sl = 0;
+            }
+        }
+        if (stat("/", &rs) != 0 || as.st_dev == rs.st_dev) return REC_NO_DIR;
+        vfs_path = anc;
+    }
     struct dirent *e;
-    while ((e = readdir(d)) != NULL) {
+    while (d && (e = readdir(d)) != NULL) {
         if (!rec_name_valid(e->d_name)) continue;
         struct stat st;
         if (!is_regular(dir, e->d_name, &st)) continue;
@@ -239,12 +261,12 @@ rec_status_t rec_list_json(const char *dir, const rec_current_t *cur, char **jso
         v[n].mtime = (int64_t)st.st_mtim.tv_sec;
         n++;
     }
-    closedir(d);
+    if (d) closedir(d);
     if (n > 1) qsort(v, n, sizeof *v, entry_cmp);
 
     struct statvfs sv;
     uint64_t freeb = 0, totalb = 0;
-    if (statvfs(dir, &sv) == 0) {
+    if (statvfs(vfs_path, &sv) == 0) {
         freeb = (uint64_t)sv.f_bavail * (uint64_t)sv.f_frsize;
         totalb = (uint64_t)sv.f_blocks * (uint64_t)sv.f_frsize;
     }

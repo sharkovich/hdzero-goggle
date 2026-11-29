@@ -349,8 +349,8 @@ void api_init(api_ctx_t *c, auth_rand_fn rnd, const char *rec_dir, const char *n
     c->pin = pin;
 }
 
-void api_handle(api_ctx_t *c, const http_req_t *req, const char *body, size_t body_len,
-                uint32_t now_ms, api_resp_t *out) {
+static void api_dispatch(api_ctx_t *c, const http_req_t *req, const char *body, size_t body_len,
+                         uint32_t now_ms, api_resp_t *out) {
     resp_init(out);
     char name[REC_NAME_MAX] = "";
     bool method_ok;
@@ -389,7 +389,8 @@ void api_handle(api_ctx_t *c, const http_req_t *req, const char *body, size_t bo
     }
 
     rec_current_t cur;
-    rec_current(c->rec_dir, c->now_recording, &cur);
+    memset(&cur, 0, sizeof cur);
+    if (rt == R_LIST || rt == R_CLIP || rt == R_HOT) rec_current(c->rec_dir, c->now_recording, &cur);
     switch (rt) {
     case R_LIST: {
         char *json = NULL;
@@ -403,6 +404,19 @@ void api_handle(api_ctx_t *c, const http_req_t *req, const char *body, size_t bo
     case R_THUMB: h_thumb(c, name, out); return;
     case R_HOT: h_hot(c, name, &cur, body, body_len, out); return;
     default: fail(out, 404, "not_found"); return;
+    }
+}
+
+void api_handle(api_ctx_t *c, const http_req_t *req, const char *body, size_t body_len,
+                uint32_t now_ms, api_resp_t *out) {
+    api_dispatch(c, req, body, body_len, now_ms, out);
+    /* HEAD never carries a body: keep the Content-Length GET would send. */
+    if (req->method == HTTP_HEAD && out->body != NULL && !out->head_only) {
+        out->file_len = out->body_len;
+        out->head_only = true;
+        free(out->body);
+        out->body = NULL;
+        out->body_len = 0;
     }
 }
 
