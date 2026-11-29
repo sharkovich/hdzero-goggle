@@ -8,3 +8,4 @@ test_session
 test_auth
 test_recordings
 test_api
+dev_server

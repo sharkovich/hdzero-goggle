@@ -2,7 +2,8 @@
 // AP mode. With -i <ip> (AP mode) it also answers every DNS name with <ip> and
 // redirects unknown paths there; without -i (client mode) it serves only the
 // viewer and 404s everything else. Serves the viewer page and remuxes rtspLive's H.264 stream into fMP4 for
-// /live viewers. Single-threaded on the live555 scheduler.
+// /live viewers, plus the recordings gallery (GET /recordings) and its /api.
+// Single-threaded on the live555 scheduler.
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -23,6 +24,8 @@
 #include "rtsp_source.hh"
 
 extern "C" {
+#include "api.h"
+#include "auth.h"
 #include "dns.h"
 #include "fanout.h"
 #include "fmp4.h"
@@ -30,6 +33,7 @@ extern "C" {
 #include "http.h"
 #include "minIni.h"
 #include "page.h"
+#include "pin.h"
 #include "session.h"
 }
 
@@ -42,19 +46,29 @@ extern "C" {
 #define MAX_AU_BYTES    (4 * 1024 * 1024)
 #define FRAME_DURATION  3000            // 90 kHz ticks; initial / fallback frame duration
 #define MAX_FRAME_DELTA 90000           // RTP timestamp step > 1 s is treated as a discontinuity
+#define FILE_CHUNK      (32 * 1024)     // SD read size for file responses
+#define DEFAULT_REC_DIR "/mnt/extsd/DCIM/100HDZRO"
+#define DEFAULT_NOW_REC "/tmp/now_recording"
 
 enum ConnState { CONN_READING, CONN_SENDING, CONN_LIVE };
 
 struct Conn {
     int fd;
     ConnState state;
-    char req[HTTP_MAX_HEADER + 1]; // http_route returns BAD once len > HTTP_MAX_HEADER
+    // http_route returns BAD once an unterminated header exceeds HTTP_MAX_HEADER;
+    // the rest holds an /api request body (at most API_MAX_BODY).
+    char req[HTTP_MAX_HEADER + API_MAX_BODY + 1];
     size_t req_len;
-    char head[512];
+    char head[1024];
     size_t head_len, head_off;
     bool head_pending; // live viewer waiting for the first init (codec unknown yet)
-    const uint8_t *body; // static page data, not owned
+    const uint8_t *body; // static page data, or api body when body_owned
+    bool body_owned;     // free(body) on close
     size_t body_len, body_off;
+    int file_fd;         // >= 0: stream file_left more bytes from here after body
+    uint64_t file_left;
+    uint8_t *chunk;      // FILE_CHUNK buffer, file responses only
+    size_t chunk_len, chunk_off;
     bool want_write;
     uint32_t since_ms;
 };
@@ -68,6 +82,7 @@ static Conn *g_conns[MAX_CONNS];
 static fanout_t *g_fanout;
 static session_t g_session;
 static RtspSource *g_rtsp;
+static api_ctx_t g_api;
 
 // Stream state
 static std::vector<uint8_t> g_sps, g_pps;           // latest seen
@@ -114,6 +129,11 @@ static void conn_close(Conn *c) {
     if (c->state == CONN_LIVE)
         fanout_remove(g_fanout, c->fd);
     close(c->fd);
+    if (c->body_owned)
+        free((void *)c->body);
+    if (c->file_fd >= 0)
+        close(c->file_fd);
+    free(c->chunk);
     for (int i = 0; i < MAX_CONNS; i++)
         if (g_conns[i] == c)
             g_conns[i] = NULL;
@@ -134,13 +154,27 @@ static ssize_t send_some(int fd, const void *buf, size_t len) {
     }
 }
 
+// Throttle hook for file downloads: how many bytes c may read from the SD now
+// (spec: cap here if downloads starve /live). Currently unlimited.
+static size_t download_budget(Conn *c, size_t want) {
+    return want;
+}
+
+// Socket progress keeps a request connection alive past REQUEST_IDLE_MS.
+static ssize_t send_progress(Conn *c, const void *buf, size_t len) {
+    ssize_t n = send_some(c->fd, buf, len);
+    if (n > 0 && c->state != CONN_LIVE)
+        c->since_ms = now_ms();
+    return n;
+}
+
 // Writes pending head/body (and fanout data for live). Returns false if the
 // connection was closed.
 static bool conn_flush(Conn *c) {
     if (c->head_pending)
         return true; // nothing may be sent before the live head
     while (c->head_off < c->head_len) {
-        ssize_t n = send_some(c->fd, c->head + c->head_off, c->head_len - c->head_off);
+        ssize_t n = send_progress(c, c->head + c->head_off, c->head_len - c->head_off);
         if (n < 0) {
             conn_close(c);
             return false;
@@ -154,7 +188,7 @@ static bool conn_flush(Conn *c) {
 
     if (c->state == CONN_SENDING) {
         while (c->body_off < c->body_len) {
-            ssize_t n = send_some(c->fd, c->body + c->body_off, c->body_len - c->body_off);
+            ssize_t n = send_progress(c, c->body + c->body_off, c->body_len - c->body_off);
             if (n < 0) {
                 conn_close(c);
                 return false;
@@ -164,6 +198,37 @@ static bool conn_flush(Conn *c) {
                 return true;
             }
             c->body_off += n;
+        }
+        while (c->file_fd >= 0 && (c->file_left > 0 || c->chunk_off < c->chunk_len)) {
+            if (c->chunk_off == c->chunk_len) {
+                if (c->chunk == NULL && (c->chunk = (uint8_t *)malloc(FILE_CHUNK)) == NULL) {
+                    conn_close(c);
+                    return false;
+                }
+                size_t want = c->file_left < FILE_CHUNK ? (size_t)c->file_left : FILE_CHUNK;
+                want = download_budget(c, want);
+                ssize_t r;
+                do
+                    r = read(c->file_fd, c->chunk, want); // bounded, blocking SD read
+                while (r < 0 && errno == EINTR);
+                if (r <= 0) { // error, or file shrank under us
+                    conn_close(c);
+                    return false;
+                }
+                c->chunk_len = (size_t)r;
+                c->chunk_off = 0;
+                c->file_left -= (uint64_t)r;
+            }
+            ssize_t n = send_progress(c, c->chunk + c->chunk_off, c->chunk_len - c->chunk_off);
+            if (n < 0) {
+                conn_close(c);
+                return false;
+            }
+            if (n == 0) {
+                conn_interest(c, true);
+                return true;
+            }
+            c->chunk_off += (size_t)n;
         }
         conn_close(c); // response complete (Connection: close)
         return false;
@@ -182,7 +247,7 @@ static bool conn_flush(Conn *c) {
                 conn_interest(c, false);
             return true;
         }
-        ssize_t n = send_some(c->fd, data, len);
+        ssize_t n = send_some(c->fd, data, len); // live: no idle refresh needed
         if (n < 0) {
             conn_close(c);
             return false;
@@ -194,6 +259,69 @@ static bool conn_flush(Conn *c) {
         }
         fanout_consume(g_fanout, c->fd, (size_t)n);
     }
+}
+
+// Queues a JSON error reply generated by the event loop itself (not the api).
+// Replaces any queued body. Returns the head length or -1.
+static int write_error(Conn *c, int status, const char *code) {
+    if (c->body_owned)
+        free((void *)c->body);
+    c->body = NULL;
+    c->body_len = 0;
+    c->body_owned = false;
+    char *body = (char *)malloc(64);
+    if (body == NULL)
+        return -1;
+    int bl = snprintf(body, 64, "{\"error\":\"%s\"}", code);
+    c->body = (const uint8_t *)body;
+    c->body_owned = true;
+    if (bl < 0 || bl >= 64)
+        return -1;
+    c->body_len = (size_t)bl;
+    return http_write_head(c->head, sizeof(c->head), status, "application/json", bl, "");
+}
+
+// /api request: wait for the full body, run the api, queue its response.
+// Returns the head length, -1 to close, or -2 to keep reading.
+static int conn_api(Conn *c) {
+    http_req_t req;
+    int pr = http_parse_request(c->req, c->req_len, &req);
+    if (pr == 1)
+        return -2;
+    // header_len bound keeps header + capped body inside c->req.
+    if (pr < 0 || req.content_length == -2 || req.header_len > HTTP_MAX_HEADER + 1)
+        return write_error(c, 400, "bad_request");
+    if (req.content_length > API_MAX_BODY)
+        return write_error(c, 413, "too_large");
+    size_t blen = req.content_length > 0 ? (size_t)req.content_length : 0;
+    if (c->req_len < req.header_len + blen)
+        return -2; // fits: header_len + blen <= sizeof(c->req)
+
+    api_resp_t resp;
+    api_handle(&g_api, &req, c->req + req.header_len, blen, now_ms(), &resp);
+    int n = api_write_head(&resp, c->head, sizeof(c->head));
+    if (n < 0) {
+        api_resp_free(&resp);
+        return write_error(c, 500, "io");
+    }
+    if (resp.body != NULL) {
+        c->body = (const uint8_t *)resp.body;
+        c->body_len = resp.body_len;
+        c->body_owned = true;
+        resp.body = NULL; // ownership moved to c
+        resp.body_len = 0;
+    }
+    if (resp.fd >= 0 && !resp.head_only && resp.file_len > 0) {
+        if (lseek(resp.fd, (off_t)resp.file_off, SEEK_SET) == (off_t)-1) {
+            api_resp_free(&resp);
+            return write_error(c, 500, "io"); // nothing sent yet
+        }
+        c->file_fd = resp.fd;
+        c->file_left = resp.file_len;
+        resp.fd = -1; // ownership moved to c
+    }
+    api_resp_free(&resp);
+    return n;
 }
 
 // Returns false if the connection was closed.
@@ -212,6 +340,23 @@ static bool conn_route(Conn *c) {
         n = http_write_page_head(c->head, sizeof(c->head), portal_page_html_len);
         c->body = portal_page_html;
         c->body_len = portal_page_html_len;
+        c->state = CONN_SENDING;
+        break;
+    case HTTP_GALLERY:
+        n = http_write_page_head(c->head, sizeof(c->head), portal_gallery_html_len);
+        c->body = portal_gallery_html;
+        c->body_len = portal_gallery_html_len;
+        c->state = CONN_SENDING;
+        break;
+    case HTTP_API:
+        n = conn_api(c);
+        if (n == -2) {
+            if (c->req_len == sizeof(c->req)) { // unreachable: header and body capped in conn_api
+                conn_close(c);
+                return false;
+            }
+            return true;
+        }
         c->state = CONN_SENDING;
         break;
     case HTTP_REDIRECT:
@@ -319,6 +464,7 @@ static void http_accept(void *cd, int) {
         }
         Conn *c = new Conn();
         c->fd = fd;
+        c->file_fd = -1;
         c->state = CONN_READING;
         c->since_ms = now_ms();
         g_conns[slot] = c;
@@ -608,6 +754,10 @@ int main(int argc, char *argv[]) {
         return 1;
     }
     session_init(&g_session);
+    const char *rec_dir = getenv("HDZ_REC_DIR");
+    const char *now_rec = getenv("HDZ_NOW_RECORDING");
+    api_init(&g_api, auth_urandom, rec_dir ? rec_dir : DEFAULT_REC_DIR, now_rec ? now_rec : DEFAULT_NOW_REC,
+             pin_get());
 
     int dns = -1;
     if (g_captive) {

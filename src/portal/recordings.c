@@ -1,4 +1,6 @@
-#define _GNU_SOURCE
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE // the goggle build already passes -D_GNU_SOURCE
+#endif
 #include "recordings.h"
 
 #include <dirent.h>
