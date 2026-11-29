@@ -298,3 +298,79 @@ input {
 @keyframes up {
   from { transform: translateY(100%); }
 }
+
+/* ---- player ------------------------------------------------------------- */
+
+#player {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  background: #000;
+}
+
+#player[hidden] {
+  display: none;
+}
+
+#player .top {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: calc(0.25rem + env(safe-area-inset-top)) 0.5rem 0.25rem 0.75rem;
+  background: #48233C;
+}
+
+#player .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#player .close {
+  width: 44px;
+  height: 44px;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 1.3rem;
+}
+
+#player video {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  object-fit: contain;
+  background: #000;
+}
+
+#player .fallback {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  padding: 1rem;
+  text-align: center;
+}
+
+#stars {
+  display: flex;
+  gap: 0.5rem;
+  overflow-x: auto;
+  padding: 0.5rem 0.5rem calc(0.5rem + env(safe-area-inset-bottom));
+}
+
+#stars:empty {
+  display: none;
+}
+
+#stars button {
+  flex: none;
+  border-color: #36558F;
+}

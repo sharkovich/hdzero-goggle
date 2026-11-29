@@ -11,6 +11,7 @@
 <div id="bar" hidden><i></i></div>
 <div id="msg"></div>
 <div id="main"></div>
+<div id="player" hidden></div>
 <div id="sheet" hidden><div class="panel"></div></div>
 <script>
 (function () {
@@ -18,6 +19,7 @@
   var main = document.getElementById('main'), msg = document.getElementById('msg');
   var stor = document.getElementById('stor'), bar = document.getElementById('bar');
   var sheet = document.getElementById('sheet'), panel = sheet.firstChild;
+  var player = document.getElementById('player'), pushed = false;
   var MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
   function el(tag, cls, text) {
@@ -110,7 +112,7 @@
   function activate(c) {
     if (c.recording) { location.href = '/'; return; }
     if (String(c.ext).toLowerCase() === 'ts') { location.href = url(c.file) + '?download=1'; return; }
-    say('Play ' + c.file);
+    openPlayer(c);
   }
 
   function closeSheet() { sheet.hidden = true; panel.textContent = ''; }
@@ -135,8 +137,59 @@
   }
   var menu = openSheet;
 
+  // Full-screen player. Opening pushes a history entry so the phone's back
+  // button closes the player instead of leaving the page.
+  function closePlayer() {
+    var v = player.querySelector('video');
+    if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
+    player.textContent = '';
+    player.hidden = true;
+  }
+
+  function hidePlayer() { if (pushed) history.back(); else closePlayer(); }
+
+  function openPlayer(c) {
+    closePlayer();
+    var top = el('div', 'top');
+    top.appendChild(el('div', 'name', c.file));
+    var x = btn('\u2715', hidePlayer, 'close');
+    x.setAttribute('aria-label', 'Close');
+    top.appendChild(x);
+    player.appendChild(top);
+    var v = el('video');
+    v.controls = true; v.setAttribute('playsinline', ''); v.autoplay = true;
+    v.onerror = function () {
+      if (!v.getAttribute('src')) return;
+      v.remove(); s.remove();
+      var fb = el('div', 'fallback');
+      fb.appendChild(el('div', '', "This browser can't play this clip \u2014 download it instead"));
+      fb.appendChild(link('Download', url(c.file) + '?download=1', true));
+      player.appendChild(fb);
+    };
+    v.src = url(c.file);
+    player.appendChild(v);
+    var s = el('div'); s.id = 'stars';
+    (c.stars || []).forEach(function (t) {
+      s.appendChild(btn('\u2605 ' + mmss(t), function () {
+        v.currentTime = t;
+        var pp = v.play();
+        if (pp) pp.catch(function () {});   // interrupted by close
+      }));
+    });
+    player.appendChild(s);
+    player.hidden = false;
+    if (!pushed) { history.pushState({ player: 1 }, ''); pushed = true; }
+  }
+
+  window.addEventListener('popstate', function () {
+    if (pushed) { pushed = false; closePlayer(); }
+  });
+  player.onclick = function (e) { e.stopPropagation(); };
+
   sheet.onclick = function (e) { e.stopPropagation(); if (e.target === sheet) closeSheet(); };
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSheet(); });
+  document.addEventListener('keydown', function (e) { if (e.key !== 'Escape') return;
+    if (!sheet.hidden) closeSheet(); else if (!player.hidden) hidePlayer();
+  });
 
   function tile(c) {
     var f = c.file, isTs = String(c.ext).toLowerCase() === 'ts';
