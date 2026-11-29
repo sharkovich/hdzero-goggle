@@ -19,7 +19,24 @@
   var main = document.getElementById('main'), msg = document.getElementById('msg');
   var stor = document.getElementById('stor'), bar = document.getElementById('bar');
   var sheet = document.getElementById('sheet'), panel = sheet.firstChild;
-  var player = document.getElementById('player'), pushed = false;
+  var player = document.getElementById('player');
+
+  // Sheet and player each push one history entry while open, so the phone's
+  // back button closes them instead of leaving the page. layer is the close
+  // function of the overlay owning that entry.
+  var layer = null;
+  function pushLayer(close) {
+    if (!layer) history.pushState({ layer: 1 }, '');
+    layer = close;
+  }
+  function dropLayer() {   // closed from the page: drop its entry, once
+    if (layer) { layer = null; history.back(); }
+  }
+  window.addEventListener('popstate', function () {
+    var f = layer;
+    layer = null;
+    if (f) f();
+  });
   var MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
   function el(tag, cls, text) {
@@ -115,14 +132,20 @@
     openPlayer(c);
   }
 
-  function closeSheet() { sheet.hidden = true; panel.textContent = ''; }
+  // Only hides: emptying the panel here would detach a link mid-click.
+  function hideSheet() { sheet.hidden = true; }
+  function closeSheet() { if (!sheet.hidden) { hideSheet(); dropLayer(); } }
 
   function openSheet(c) {
     var f = c.file;
     panel.textContent = '';
     panel.appendChild(el('div', 'title', f));
     function add(b) { var o = b.onclick; b.onclick = function (e) { closeSheet(); if (o) o(e); }; panel.appendChild(b); }
-    if (c.recording) add(link('Watch live', '/'));
+    if (c.recording) {
+      var lv = link('Watch live', '/');
+      lv.onclick = function (e) { e.preventDefault(); hideSheet(); layer = null; location.replace('/'); };
+      panel.appendChild(lv);
+    }
     else {
       add(link('Download', url(f) + '?download=1', true));
       add(btn(c.hot ? 'Unmark hot' : 'Mark hot', function () {
@@ -134,11 +157,11 @@
       }, 'del'));
     }
     sheet.hidden = false;
+    pushLayer(hideSheet);
   }
   var menu = openSheet;
 
-  // Full-screen player. Opening pushes a history entry so the phone's back
-  // button closes the player instead of leaving the page.
+  // Full-screen player.
   function closePlayer() {
     var v = player.querySelector('video');
     if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
@@ -146,7 +169,7 @@
     player.hidden = true;
   }
 
-  function hidePlayer() { if (pushed) history.back(); else closePlayer(); }
+  function hidePlayer() { closePlayer(); dropLayer(); }
 
   function openPlayer(c) {
     closePlayer();
@@ -178,12 +201,9 @@
     });
     player.appendChild(s);
     player.hidden = false;
-    if (!pushed) { history.pushState({ player: 1 }, ''); pushed = true; }
+    pushLayer(closePlayer);
   }
 
-  window.addEventListener('popstate', function () {
-    if (pushed) { pushed = false; closePlayer(); }
-  });
   player.onclick = function (e) { e.stopPropagation(); };
 
   sheet.onclick = function (e) { e.stopPropagation(); if (e.target === sheet) closeSheet(); };
