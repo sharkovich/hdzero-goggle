@@ -1,7 +1,7 @@
 # DVR preview recording — design
 
 Date: 2026-12-08
-Status: awaiting approval
+Status: approved
 Builds on: `2026-11-29-portal-recordings-gallery-design.md`, `2026-11-29-recordings-gallery-redesign-design.md`
 
 ## Intent
@@ -202,6 +202,23 @@ Also approximate the extra preview writes (~0.4 MB/s) during recording.
 - Main recording unaffected → build as designed.
 - Main recording affected → lower preview quality first (bitrate, then fps) and
   re-measure. Anything beyond that is decided with the pilot after the numbers.
+
+**Result (2026-12-08, Goggle 2, CPU-fix build `fix/cpu-busy-loops`, client mode,
+720p HDZero, clip `hdz_0274.mp4`, 238.9 s, HEVC 60 fps):** main recording
+unaffected → build as designed. Live encoder started by an RTSP consumer
+(`rtsp://<goggle>:8554/hdzero`), preview writes simulated by `dd` 384 KB/s to the
+card, download simulated by `cat <clip> | nc` to a wired PC.
+
+| Phase (~60 s each) | Main fps | Frame gaps >1.5× | CPU busy | SD write | SD write-wait |
+|---|---|---|---|---|---|
+| A recording only | 60.00 | 0 | 50% | 2.80 MB/s | 281 ms/s |
+| B + live encoder + preview writes | 60.00 | 0 | 58% | 3.22 MB/s | 379 ms/s |
+| C + B + download (1.74 MB/s) | 60.00 | 0 | 68% | 3.18 MB/s (+1.63 read) | 465 ms/s |
+
+All 14333 frame deltas are 16.7 ms. Timestamps are capture PTS
+(`vv_onFrame`), so a drop would show as a gap. Not covered: the real muxer's CPU
+in `record` (expected small at 3 Mbit/s), live-stream health during the run, other
+sources — all in Verification below.
 
 ## Verification
 
