@@ -764,11 +764,22 @@ int vvLive_onFrame(void *vvPtr, uint8_t *frameData, int frameLen, VencFrameType_
     pts2 = (pts - recCtx->ptsBaseLive) / 1000; // unit us to ms
     // LOGD("%llu, %llu", pts2, recCtx->ptsBaseLive);
 
-    if (frameType == FRAME_typeI) {
-        avshare_addvid(recCtx->spspps.pBuffer, recCtx->spspps.nLength, FRAME_SPS, pts2);
+    // The encoder may already be running (for a recording's preview) when a
+    // live consumer connects: hold avshare back until a key frame, so the
+    // consumer starts on SPS/PPS + IDR. live_run requests that IDR.
+    static bool avshareWaitKey = true;
+    if (!avshare_connected(MEDIA_VIDEO)) {
+        avshareWaitKey = true;
+    } else if (avshareWaitKey && frameType == FRAME_typeI) {
+        avshareWaitKey = false;
     }
 
-    avshare_addvid(frameData, frameLen, frameType, pts2);
+    if (!avshareWaitKey) {
+        if (frameType == FRAME_typeI) {
+            avshare_addvid(recCtx->spspps.pBuffer, recCtx->spspps.nLength, FRAME_SPS, pts2);
+        }
+        avshare_addvid(frameData, frameLen, frameType, pts2);
+    }
     recCtx->nbFramesLive++;
 
     if (recCtx->preview) {
