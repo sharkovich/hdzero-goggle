@@ -175,16 +175,22 @@
     closePlayer();
     var top = el('div', 'top');
     top.appendChild(el('div', 'name', c.file));
-    if (c.preview) top.appendChild(el('div', 'badge', 'Preview'));
+    var badge = c.preview ? el('div', 'badge', 'Preview') : null;
+    if (badge) top.appendChild(badge);
     var x = btn('\u2715', hidePlayer, 'close');
     x.setAttribute('aria-label', 'Close');
     top.appendChild(x);
     player.appendChild(top);
     var v = el('video');
     v.controls = true; v.setAttribute('playsinline', ''); v.autoplay = true;
+    var failed = false;
     function fail() {
-      if (!v.getAttribute('src')) return;
+      if (failed) return;   // error and loadedmetadata can both fire
+      failed = true;
+      v.onerror = v.onloadedmetadata = null;
+      v.pause(); v.removeAttribute('src'); v.load();   // stop the download
       v.remove(); s.remove();
+      if (badge) badge.remove();
       var fb = el('div', 'fallback');
       fb.appendChild(el('div', '', "This browser can't play this clip \u2014 download it instead"));
       fb.appendChild(link('Download', url(c.file) + '?download=1', true));
