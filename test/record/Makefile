@@ -4,7 +4,7 @@ CFLAGS ?= -std=gnu11 -Wall -Wextra -Wno-unused-parameter
 
 .PHONY: all run clean
 
-all: test_avshare_reset test_dvr_naming test_preview
+all: test_avshare_reset test_dvr_naming test_preview test_rolling
 
 test_dvr_trace: test_dvr_trace.c ../../lib/log/src/dvr_trace.c ../../lib/log/include/log/dvr_trace.h
 	$(CC) $(CFLAGS) -DDVR_TRACE_PATH='"dvr-trace-fifo"' -I../../lib/log/include test_dvr_trace.c ../../lib/log/src/dvr_trace.c -pthread -o $@
@@ -24,6 +24,9 @@ run_record_control: test_record_control test_dvr_naming
 test_preview: test_preview.c ../../src/record/preview.c ../../src/record/preview.h
 	$(CC) $(CFLAGS) -I../../src/record test_preview.c ../../src/record/preview.c -pthread -o $@
 
+test_rolling: test_rolling.c ../../src/record/rolling.c ../../src/record/rolling.h
+	$(CC) $(CFLAGS) -I../../src/record test_rolling.c ../../src/record/rolling.c -o $@
+
 test_avshare_reset: test_avshare_reset.c
 	$(CC) $(CFLAGS) $< -o $@
 
@@ -42,6 +45,7 @@ run: all
 	./test_avshare_reset
 	./test_dvr_naming
 	./test_preview
+	./test_rolling
 
 clean:
-	rm -f test_avshare_reset test_dvr_naming test_preview test_dvr_trace test_record_control
+	rm -f test_rolling test_avshare_reset test_dvr_naming test_preview test_dvr_trace test_record_control
