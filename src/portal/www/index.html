@@ -14,7 +14,7 @@ video { position: fixed; top: 0; right: 0; bottom: 0; left: 0; width: 100%; heig
 </style>
 </head>
 <body>
-<video id="v" muted autoplay playsinline controls></video>
+<video id="v" muted autoplay playsinline></video>
 <div id="status">Waiting for video…</div>
 <script>
 (function () {
@@ -31,6 +31,9 @@ video { position: fixed; top: 0; right: 0; bottom: 0; left: 0; width: 100%; heig
 
   if (!MS) { setStatus("This phone can't play the live feed."); return; }
   if (window.ManagedMediaSource) { video.disableRemotePlayback = true; }
+  // Native controls only where fullscreen works. Android's captive-portal
+  // WebView has no fullscreen, and there the controls just flicker on seeks.
+  if (document.fullscreenEnabled || document.webkitFullscreenEnabled) video.controls = true;
 
   function tryPlay() {
     var p;
