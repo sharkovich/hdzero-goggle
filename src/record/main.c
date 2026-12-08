@@ -259,6 +259,7 @@ inline static bool record_isArecording(RecordContext_t *recCtx) {
 static int record_close_error;
 static bool control_paused;
 static int control_queue = -1;
+static void live_run(RecordContext_t *recCtx);
 
 static void record_closeFile(RecordContext_t *recCtx, const char *reason) {
     char filePath[256] = "";
@@ -529,6 +530,10 @@ int record_start(RecordContext_t *recCtx) {
         snprintf(sFile, sizeof(sFile), "%s%s.%s", recCtx->params.packPath, dateString, REC_packSnapTYPE);
         break;
     }
+    // Live encoder before the thumbnail, never during it: both pick a free VI
+    // channel by an unserialized search and can collide on the same one. A
+    // failed start is only logged; live_run retries it with backoff.
+    live_run(recCtx);
     ret = record_takePicture(recCtx, sFile);
 
     record_dumpViParams(&viParams);
@@ -673,6 +678,7 @@ bool record_pack(RecordContext_t *recCtx) {
         snprintf(sFile, sizeof(sFile), "%s%s.%s", recCtx->params.packPath, dateString, REC_packSnapTYPE);
         break;
     }
+    live_run(recCtx); // before the thumbnail, as in record_start
     record_takePicture(recCtx, sFile);
 
     return true;
@@ -1052,7 +1058,7 @@ static inline void live_stop(RecordContext_t *recCtx) {
 #define LIVE_RETRY_FIRST_MS 1000
 #define LIVE_RETRY_MAX_MS 10000
 
-static inline void live_run(RecordContext_t *recCtx) {
+static void live_run(RecordContext_t *recCtx) {
     static bool consumerBefore, recordingBefore;
     // A failed start is retried with exponential backoff (each try creates and
     // destroys VI/VENC channels on the capture the main recording uses). The
@@ -1068,7 +1074,9 @@ static inline void live_run(RecordContext_t *recCtx) {
     if (preview_live_should_run(consumer, recording, control_paused, recCtx->enableLive)) {
         if (!vi2live_started(recCtx->vvLive)) {
             uint32_t now = get_tickCount();
-            if (retryMs == 0 || (int32_t)(now - retryAt) >= 0) {
+            // Not while a thumbnail thread holds/allocates its VI channel (see
+            // jpegenc_busy): wait for a later tick, backoff untouched.
+            if (!jpegenc_busy() && (retryMs == 0 || (int32_t)(now - retryAt) >= 0)) {
                 int ret = live_start(recCtx);
                 if (ret == SUCCESS) {
                     retryMs = 0;
@@ -1282,7 +1290,7 @@ void main_loop(RecordContext_t *recCtx, bool retryLegacyConf) {
             if (control_paused) break;
             recCtx->enableLive = true;
             // for debug only
-            if (!vi2live_started(recCtx->vvLive)) {
+            if (!vi2live_started(recCtx->vvLive) && !jpegenc_busy()) {
                 int ret = live_start(recCtx);
                 if (ret != SUCCESS) LOGE("live start failed: %d", ret);
             }
