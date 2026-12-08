@@ -32,7 +32,13 @@ void app_state_push(app_state_t state) {
     g_app_state = state;
 }
 
+static void menu_after_dvr(uintptr_t unused) {
+    (void)unused;
+    app_switch_to_menu();
+}
+
 void app_switch_to_menu() {
+    if (dvr_defer_transition(menu_after_dvr, 0)) return;
     if (g_app_state == APP_STATE_IMS) {
         ims_save();
         set_slider_value();
@@ -41,7 +47,6 @@ void app_switch_to_menu() {
     app_state_push(APP_STATE_MAINMENU);
 
     // Stop recording if switching to menu mode from video mode regardless
-    dvr_cmd(DVR_STOP);
 
 #if defined HDZGOGGLE
     dvr_update_vi_conf(VR_1080P30);
@@ -63,14 +68,23 @@ void app_switch_to_menu() {
     if (g_source_info.source == SOURCE_HDMI_IN) // HDMI
         IT66121_init();
 
+#if defined(HDZGOGGLE2)
+    goggle2_set_analog_video_active(false);
+#endif
     rtc6715.init(0, 0);
 #if defined(HDZBOXPRO) || defined(HDZGOGGLE2)
     scan_core_notify_analog_powered_off();
 #endif
-    system_script(REC_STOP_LIVE);
+    dvr_stop_live();
 }
 
+static void exit_menu_after_dvr(uintptr_t unused) { (void)unused; app_exit_menu(); }
+static void analog_after_dvr(uintptr_t av) { app_switch_to_analog((bool)av); }
+static void hdmi_after_dvr(uintptr_t unused) { (void)unused; app_switch_to_hdmi_in(); }
+static void hdz_after_dvr(uintptr_t use_default) { app_switch_to_hdzero((bool)use_default); }
+
 void app_exit_menu() {
+    if (dvr_defer_transition(exit_menu_after_dvr, 0)) return;
     if (SOURCE_HDZERO == g_source_info.source) {
         progress_bar.start = 1;
         app_switch_to_hdzero(true);
@@ -82,6 +96,20 @@ void app_exit_menu() {
 }
 
 void app_switch_to_analog(bool is_av_in) {
+    if (dvr_defer_transition(analog_after_dvr, is_av_in)) return;
+    bool use_internal = !is_av_in;
+#if defined(HDZGOGGLE2)
+    if (use_internal &&
+        g_setting.source.analog_module == SETTING_SOURCES_ANALOG_MODULE_EXTERNAL &&
+        !g_setting.source.auto_protocol_detect) {
+        // The receivers share an input. Shut down the built-in one before
+        // powering the bay. Dual still uses the built-in receiver.
+        use_internal = false;
+        rtc6715.init(0, 0);
+        scan_core_notify_analog_powered_off();
+    }
+    goggle2_set_analog_video_active(!is_av_in);
+#endif
     dvr_update_vi_conf(VR_720P50);
     osd_fhd(0);
     osd_show(true);
@@ -98,33 +126,12 @@ void app_switch_to_analog(bool is_av_in) {
 #if defined(HDZBOXPRO) || defined(HDZGOGGLE2)
         scan_core_notify_analog_powered_off();
 #endif
-    } else {
-#if defined(HDZGOGGLE2)
-        // Analog "Module" source. The Built-in receiver (rtc6715) and the
-        // Expansion module share the bay's analog input, so only one may drive
-        // it. When the user picks Expansion, powering and tuning the internal
-        // receiver here drives that shared input and overrides the external
-        // module -- the cause of "External is ignored, always uses Built-in".
-        // Keep the internal receiver powered down; Analog_Module_Power() keeps
-        // the expansion module powered while it is the active source.
-        //
-        // Dual (auto_protocol_detect) always uses the Built-in receiver -- it
-        // probes and tunes the internal rtc6715 and cannot use the Expansion
-        // module -- so it falls through to the Built-in branch regardless of
-        // the Analog Module setting.
-        if (g_setting.source.analog_module == SETTING_SOURCES_ANALOG_MODULE_EXTERNAL &&
-            !g_setting.source.auto_protocol_detect) {
-            rtc6715.init(0, 0);
-            scan_core_notify_analog_powered_off();
-        } else
-#endif
-        {
-            rtc6715.init(1, g_setting.record.audio_source == SETTING_RECORD_AUDIO_SOURCE_AV_IN);
-            rtc6715.set_ch(g_setting.source.analog_channel - 1);
+    } else if (use_internal) {
+        rtc6715.init(1, g_setting.record.audio_source == SETTING_RECORD_AUDIO_SOURCE_AV_IN);
+        rtc6715.set_ch(g_setting.source.analog_channel - 1);
 #if defined(HDZBOXPRO) || defined(HDZGOGGLE2)
-            scan_core_notify_analog_powered_on();
+        scan_core_notify_analog_powered_on();
 #endif
-        }
     }
 
     g_setting.autoscan.last_source = is_av_in ? SETTING_AUTOSCAN_SOURCE_AV_IN : SETTING_AUTOSCAN_SOURCE_AV_MODULE;
@@ -142,10 +149,14 @@ void app_switch_to_analog(bool is_av_in) {
     dvr_enable_line_out(true);
 
     sleep(1);
-    system_script(REC_STOP_LIVE);
+    dvr_stop_live();
 }
 
 void app_switch_to_hdmi_in() {
+    if (dvr_defer_transition(hdmi_after_dvr, 0)) return;
+#if defined(HDZGOGGLE2)
+    goggle2_set_analog_video_active(false);
+#endif
     rtc6715.init(0, 0);
 #if defined(HDZBOXPRO) || defined(HDZGOGGLE2)
     scan_core_notify_analog_powered_off();
@@ -175,7 +186,7 @@ void app_switch_to_hdmi_in() {
     g_setting.autoscan.last_source = SETTING_AUTOSCAN_SOURCE_HDMI_IN;
     ini_putl("autoscan", "last_source", g_setting.autoscan.last_source, SETTING_INI);
 
-    system_script(REC_STOP_LIVE);
+    dvr_stop_live();
 }
 
 //////////////////////////////////////////////////////////////////////
@@ -183,8 +194,12 @@ void app_switch_to_hdmi_in() {
 //    true = load from g_settings
 //    false = user selected from auto scan page
 void app_switch_to_hdzero(bool is_default) {
+    if (dvr_defer_transition(hdz_after_dvr, is_default)) return;
     int ch;
 
+#if defined(HDZGOGGLE2)
+    goggle2_set_analog_video_active(false);
+#endif
     rtc6715.init(0, 0);
 #if defined(HDZBOXPRO) || defined(HDZGOGGLE2)
     scan_core_notify_analog_powered_off();
@@ -207,9 +222,11 @@ void app_switch_to_hdzero(bool is_default) {
     HDZero_open(hdzero_effective_bw());
     ch &= 0x7f;
 
-    DM6302_SetChannel(g_setting.source.hdzero_band, ch);
-    DM5680_clear_vldflg();
-    DM5680_req_vldflg();
+    if (g_hw_stat.hdzero_open) {
+        DM6302_SetChannel(g_setting.source.hdzero_band, ch);
+        DM5680_clear_vldflg();
+        DM5680_req_vldflg();
+    }
     progress_bar.start = 0;
 
     const camera_video_t camera = camera_video_snapshot();
@@ -270,7 +287,7 @@ void app_switch_to_hdzero(bool is_default) {
     // The peripheral detector can retime again after Display_* releases the
     // hardware lock. Do not overwrite its newer DVR format with our entry mode.
     dvr_update_vi_conf(CAM_MODE);
-    system_script(REC_STOP_LIVE);
+    dvr_stop_live();
 
     osd_detecting_show(false); // restore the normal channel tag
 }
@@ -288,5 +305,5 @@ void hdzero_switch_channel(int channel) {
     osd_show(true);
     lv_timer_handler();
 
-    system_script(REC_STOP_LIVE);
+    dvr_stop_live();
 }

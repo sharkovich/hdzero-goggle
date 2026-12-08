@@ -784,7 +784,7 @@ int HDZERO_detect() // return = 1: vtmg to V536 changed
             else if (cam_mode_last == VR_1080P30 || cam_mode_last == VR_1080P24)
                 fhd_req = -1;
             dvr_update_vi_conf(camera.mode);
-            system_script(REC_STOP_LIVE);
+            dvr_stop_live();
             ret = 1;
         }
 
@@ -1167,12 +1167,9 @@ void Display_Osd(bool enable) {
 }
 
 uint8_t Display_Osd_Readback(void) {
-    uint8_t value;
-
-    pthread_mutex_lock(&hardware_mutex);
-    value = I2C_Read(ADDR_FPGA, 0x84);
-    pthread_mutex_unlock(&hardware_mutex);
-    return value;
+    // The I2C layer serializes this single-register read. Taking hardware_mutex
+    // here would invert HDZERO_detect's hardware_mutex -> dvr_mutex order.
+    return I2C_Read(ADDR_FPGA, 0x84);
 }
 
 void Set_Brightness(uint8_t bri) {
@@ -1205,33 +1202,34 @@ void Set_HT_dat(uint16_t ch0, uint16_t ch1, uint16_t ch2) {
     I2C_Write(ADDR_FPGA, 0x77, (ch2 >> 8) & 0xff);
 }
 
-void Analog_Module_Power(bool ForceSet) {
-    // Batch 2 goggles only
-    if (getHwRevision() >= HW_REV_2) {
-        static bool Analog_Module_Power_State = 0;
-        static bool Analog_Module_Power_State_Last = 0;
-        // Power state 0 = expansion module ON, 1 = OFF (see DM5680_ExternalAnalog_Power).
-        // Both modes require Expansion to be selected; with Built-in selected the
-        // internal rtc6715 is used instead, so the expansion module stays off.
-        // Dual (auto_protocol_detect) always uses the Built-in receiver, so the
-        // expansion module stays off there too regardless of the setting.
-        if (g_setting.source.analog_module != SETTING_SOURCES_ANALOG_MODULE_EXTERNAL ||
-            g_setting.source.auto_protocol_detect) {
-            Analog_Module_Power_State = 1;
-        } else if (g_setting.power.power_ana == 0) {
-            // "On": power the expansion module as soon as Expansion is selected
-            // and keep it powered regardless of source (warm for fast re-entry).
-            Analog_Module_Power_State = 0;
-        } else {
-            // "Auto": power the expansion module only while Analog is the active
-            // source; power it off on other sources (HDZero/HDMI).
-            Analog_Module_Power_State = (g_source_info.source == SOURCE_AV_MODULE) ? 0 : 1;
-        }
-        if ((Analog_Module_Power_State_Last != Analog_Module_Power_State) || (ForceSet == 1)) {
-            Analog_Module_Power_State_Last = Analog_Module_Power_State;
-            DM5680_ExternalAnalog_Power(Analog_Module_Power_State);
-        }
-    }
+// The menu remembers the last selected input, which is not necessarily live.
+static bool analog_video_active;
+
+void goggle2_set_analog_video_active(bool active) {
+    analog_video_active = active;
+    Analog_Module_Power(false);
+}
+
+void Analog_Module_Power(bool force) {
+    if (getHwRevision() < HW_REV_2)
+        return;
+
+    static bool initialized;
+    static bool powered;
+    const bool expansion = g_setting.source.analog_module == SETTING_SOURCES_ANALOG_MODULE_EXTERNAL &&
+                           !g_setting.source.auto_protocol_detect;
+    const bool on = g_app_state != APP_STATE_SLEEP && expansion &&
+                    (!g_setting.power.power_ana || analog_video_active);
+
+    if (initialized && powered == on && !force)
+        return;
+
+    // The G2 bay's command byte is 1 for on; the shared wrapper inverts its argument.
+    DM5680_ExternalAnalog_Power(!on);
+    if (powered != on)
+        beep_dur(BEEP_SHORT);
+    powered = on;
+    initialized = true;
 }
 
 int Get_VideoLatancy_status() // ret: 0=unlocked, 1=locked

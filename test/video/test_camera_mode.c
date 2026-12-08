@@ -1,12 +1,15 @@
 #include <assert.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "core/msp_displayport.h"
 #include "driver/hardware.h"
 #include "driver/screen.h"
 #include "driver/rtc6715.h"
 #include "core/app_state.h"
+#include "core/common.hh"
 #include "core/settings.h"
 #include "ui/ui_main_menu.h"
 
@@ -14,10 +17,41 @@ static int inject_at;
 static int fps_calls;
 static int recorded_format;
 static bool late_retime;
+static int rf_init_error, channel_tunes;
+static bool baseband_on;
 setting_t g_setting;
 source_info_t g_source_info;
 progress_bar_t progress_bar;
 int valid_channel_tb[10], user_select_index;
+extern pthread_mutex_t hardware_mutex;
+
+#if defined(HDZGOGGLE2)
+static int bay_power_arg, bay_beeps;
+hw_revision_t getHwRevision(void) { return HW_REV_2; }
+void DM5680_ExternalAnalog_Power(uint8_t on) { bay_power_arg = on; }
+void beep_dur(int ms) { bay_beeps++; }
+
+static void test_expansion_power(void) {
+    g_setting.source.analog_module = SETTING_SOURCES_ANALOG_MODULE_EXTERNAL;
+    g_setting.power.power_ana = true;
+    g_source_info.source = SOURCE_AV_MODULE; // The menu remembers Analog.
+    Analog_Module_Power(true);
+    assert(bay_power_arg == 1 && bay_beeps == 0);
+    goggle2_set_analog_video_active(true);
+    assert(bay_power_arg == 0 && bay_beeps == 1);
+    goggle2_set_analog_video_active(false);
+    assert(bay_power_arg == 1 && bay_beeps == 2);
+
+    g_setting.power.power_ana = false;
+    Analog_Module_Power(true);
+    goggle2_set_analog_video_active(true);
+    goggle2_set_analog_video_active(false);
+    assert(bay_power_arg == 0 && bay_beeps == 3);
+    g_setting.source.auto_protocol_detect = true;
+    Analog_Module_Power(false);
+    assert(bay_power_arg == 1 && bay_beeps == 4);
+}
+#endif
 
 static void publish(uint8_t mode, uint8_t ratio) {
     uint8_t packet[13] = {0};
@@ -38,6 +72,8 @@ static void inject(int point) {
 void DM5680_SetFPS(uint8_t mode) { fps_calls++; inject(1); }
 void DM6302_openM0(uint32_t on) {}
 void dvr_update_vi_conf(video_resolution_t mode) { recorded_format = mode; inject(2); }
+void dvr_stop_live(void) { inject(3); }
+bool dvr_defer_transition(void (*resume)(uintptr_t), uintptr_t argument) { return false; }
 int system_exec(const char *command) { return 0; }
 int system_script(const char *command) { inject(3); return 0; }
 int i2c_write(int port, uint8_t dev, uint8_t reg, uint8_t value) {
@@ -48,7 +84,7 @@ int i2c_write(int port, uint8_t dev, uint8_t reg, uint8_t value) {
     }
     return 1;
 }
-uint8_t i2c_read(int port, uint8_t dev, uint8_t reg) { return 0; }
+uint8_t i2c_read(int port, uint8_t dev, uint8_t reg) { return dev == 0x64 && reg == 0x84 ? 0x11 : 0; }
 void IT66021_Set_Pclk(int inv, int delay) {}
 void IT66021_Mask_WR(uint8_t bank, uint8_t addr, uint8_t mask, uint8_t value) {}
 void IT66121_set_phase(uint8_t phase, uint8_t invert) {}
@@ -59,10 +95,10 @@ static void analog_init(bool power, bool audio) {}
 rtc6715_t rtc6715 = {.init = analog_init};
 uint8_t hdzero_effective_bw(void) { return 0; }
 void scan_core_notify_analog_powered_off(void) {}
-int DM6302_init(uint8_t freq, uint8_t bw) { return 0; }
-void DM6302_SetChannel(uint8_t band, uint8_t channel) {}
+int DM6302_init(uint8_t freq, uint8_t bw) { return rf_init_error; }
+void DM6302_SetChannel(uint8_t band, uint8_t channel) { channel_tunes++; }
 void DM5680_SetBR(uint8_t bw) {}
-void DM5680_SetBB(uint8_t on) {}
+void DM5680_SetBB(uint8_t on) { baseband_on = on; }
 void DM5680_ResetRF(uint8_t on) {}
 void DM5680_clear_vldflg(void) {}
 void DM5680_req_vldflg(void) {}
@@ -91,6 +127,11 @@ screen_t screen = {
 
 int main(void) {
     hw_stat_init();
+    assert(pthread_mutex_lock(&hardware_mutex) == 0);
+    alarm(5); // Readback must not wait on the mode-change lock.
+    assert(Display_Osd_Readback() == 0x11);
+    alarm(0);
+    assert(pthread_mutex_unlock(&hardware_mutex) == 0);
     for (int point = 1; point <= 3; point++) {
         g_hw_stat.source_mode = SOURCE_MODE_HDZERO;
         g_hw_stat.hdz_mode = VR_720P60;
@@ -131,5 +172,18 @@ int main(void) {
     assert(!late_retime);
     assert(g_hw_stat.hdz_mode == VR_1080P30);
     assert(recorded_format == VR_1080P30);
-    puts("camera mode: in-flight updates and direct-entry cache passed");
+#if defined(HDZGOGGLE)
+    HDZero_Close();
+    channel_tunes = 0;
+    rf_init_error = 1;
+    app_switch_to_hdzero(true);
+    assert(!g_hw_stat.hdzero_open && !baseband_on && channel_tunes == 0);
+    rf_init_error = 0;
+    app_switch_to_hdzero(true);
+    assert(g_hw_stat.hdzero_open && baseband_on && channel_tunes == 1);
+#endif
+#if defined(HDZGOGGLE2)
+    test_expansion_power();
+#endif
+    puts("camera mode: OSD readback, in-flight updates and direct-entry cache passed");
 }
