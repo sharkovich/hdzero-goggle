@@ -745,7 +745,13 @@ void HDZero_open(int bw) {
     if (g_hw_stat.hdzero_open == 0) {
         g_hw_stat.hdz_bw = bw;
         DM5680_SetBR(g_hw_stat.hdz_bw);
-        DM6302_init(0, g_hw_stat.hdz_bw);
+#ifndef EMULATOR_BUILD
+        if (DM6302_init(0, g_hw_stat.hdz_bw) != 0) {
+            HDZero_Close();
+            DM5680_clear_vldflg();
+            return;
+        }
+#endif
         DM5680_SetBB(1);
         g_hw_stat.hdzero_open = 1;
         LOGI("HDZero: open");
@@ -807,7 +813,7 @@ int HDZERO_detect() // return = 1: vtmg to V536 changed
             else if (cam_mode_last == VR_1080P30 || cam_mode_last == VR_1080P24)
                 fhd_req = -1;
             dvr_update_vi_conf(camera.mode);
-            system_script(REC_STOP_LIVE);
+            dvr_stop_live();
             ret = 1;
         }
 
@@ -1261,12 +1267,9 @@ void Display_Osd(bool enable) {
 }
 
 uint8_t Display_Osd_Readback(void) {
-    uint8_t value;
-
-    pthread_mutex_lock(&hardware_mutex);
-    value = I2C_Read(ADDR_FPGA, 0x84);
-    pthread_mutex_unlock(&hardware_mutex);
-    return value;
+    // The I2C layer serializes this single-register read. Taking hardware_mutex
+    // here would invert HDZERO_detect's hardware_mutex -> dvr_mutex order.
+    return I2C_Read(ADDR_FPGA, 0x84);
 }
 
 void Set_Brightness(uint8_t bri) {
