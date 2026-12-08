@@ -46,6 +46,12 @@ rec_status_t rec_open_video(const char *dir, const char *name, const rec_current
                             uint64_t *size);
 rec_status_t rec_open_thumb(const char *dir, const char *name, int *fd, uint64_t *size);
 
+/* hdz_1.mp4 -> hdz_1.preview ; false when it does not fit. */
+bool rec_preview_name(const char *name, char *out, size_t cap);
+/* NOT_FOUND if the clip or its preview is missing; BUSY while the clip is being recorded. */
+rec_status_t rec_open_preview(const char *dir, const char *name, const rec_current_t *cur, int *fd,
+                              uint64_t *size);
+
 #ifdef __cplusplus
 }
 #endif

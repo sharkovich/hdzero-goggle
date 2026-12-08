@@ -432,6 +432,42 @@ static void test_resp_free_closes_fd(void) {
     printf("PASS test_resp_free_closes_fd\n");
 }
 
+static void test_preview_route(void) {
+    fresh();
+    char tok[AUTH_TOKEN_HEX + 1], h[512], h2[600], hx[512];
+    login(tok);
+    touch("hdz_0001.mp4", 100);
+    touch("hdz_0001.preview", 60);
+    touch("hdz_0002.mp4", 10);
+    hdr_bearer(h, sizeof h, tok, "");
+    hdr_bearer(hx, sizeof hx, tok, "X-HDZ: 1\r\n");
+    api_resp_t r = call("GET", "/api/recordings/hdz_0001.mp4/preview", h, NULL, 2000);
+    CHECK(r.status == 200 && r.fd >= 0 && r.file_off == 0 && r.file_len == 60);
+    CHECK(r.content_type && strcmp(r.content_type, "video/mp4") == 0);
+    CHECK(has(r.extra, "Accept-Ranges: bytes"));
+    api_resp_free(&r);
+
+    hdr_bearer(h2, sizeof h2, tok, "Range: bytes=10-19\r\n");
+    r = call("GET", "/api/recordings/hdz_0001.mp4/preview", h2, NULL, 2000);
+    CHECK(r.status == 206 && r.file_off == 10 && r.file_len == 10 && r.fd >= 0);
+    CHECK(has(r.extra, "Content-Range: bytes 10-19/60"));
+    api_resp_free(&r);
+
+    r = call("GET", "/api/recordings/hdz_0002.mp4/preview", h, NULL, 2000);
+    CHECK(r.status == 404 && body_is(&r, "{\"error\":\"not_found\"}"));
+    api_resp_free(&r);
+
+    r = call("GET", "/api/recordings/hdz_0001.mp4/preview", "", NULL, 2000);
+    CHECK(r.status == 401);
+    api_resp_free(&r);
+
+    r = call("POST", "/api/recordings/hdz_0001.mp4/preview", hx, NULL, 2000);
+    CHECK(r.status == 405);
+    api_resp_free(&r);
+    cleanup();
+    printf("PASS test_preview_route\n");
+}
+
 int main(void) {
     test_auth_flow();
     test_lockout_429();
@@ -440,6 +476,7 @@ int main(void) {
     test_list_no_sd();
     test_download_full_and_range();
     test_head();
+    test_preview_route();
     test_hostile_paths();
     test_recording_locked();
     test_head_errors_no_body();

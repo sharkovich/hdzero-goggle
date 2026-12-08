@@ -351,6 +351,93 @@ static void test_open_video(void) {
     cleanup();
 }
 
+static void test_preview_flag(void) {
+    fresh();
+    touch("a.mp4", 1);
+    touch("a.preview", 1);
+    touch("b.mp4", 1);
+    rec_current_t cur = none();
+    char *j = NULL;
+    size_t len = 0;
+    CHECK(rec_list_json(g_dir, &cur, &j, &len) == REC_OK);
+    const char *pa = strstr(j, "\"file\":\"a.mp4\"");
+    const char *pb = strstr(j, "\"file\":\"b.mp4\"");
+    CHECK(pa && pb);
+    const char *fa = strstr(pa, "\"preview\":");
+    const char *fb = strstr(pb, "\"preview\":");
+    CHECK(fa && fb);
+    CHECK(strncmp(fa, "\"preview\":true", 14) == 0);
+    CHECK(strncmp(fb, "\"preview\":false", 15) == 0);
+    free(j);
+    cleanup();
+}
+
+static void test_list_skips_preview(void) {
+    fresh();
+    touch("x.preview", 1);
+    rec_current_t cur = none();
+    char *j = NULL;
+    size_t len = 0;
+    CHECK(rec_list_json(g_dir, &cur, &j, &len) == REC_OK);
+    CHECK(!strstr(j, "x.preview"));
+    free(j);
+    cleanup();
+}
+
+static void test_delete_removes_preview(void) {
+    fresh();
+    touch("hdz_0001.mp4", 1);
+    touch("hdz_0001.preview", 1);
+    rec_current_t cur = none();
+    CHECK(rec_delete(g_dir, "hdz_0001.mp4", &cur) == REC_OK);
+    CHECK(!exists("hdz_0001.preview"));
+    cleanup();
+}
+
+static void test_hot_renames_preview(void) {
+    fresh();
+    touch("hdz_0002.mp4", 1);
+    touch("hdz_0002.preview", 1);
+    rec_current_t cur = none();
+    char nn[REC_NAME_MAX];
+    CHECK(rec_set_hot(g_dir, "hdz_0002.mp4", true, &cur, nn, sizeof nn) == REC_OK);
+    CHECK(exists("hot_hdz_0002.preview") && !exists("hdz_0002.preview"));
+    CHECK(rec_set_hot(g_dir, nn, false, &cur, nn, sizeof nn) == REC_OK);
+    CHECK(exists("hdz_0002.preview") && !exists("hot_hdz_0002.preview"));
+    cleanup();
+}
+
+static void test_hot_without_preview_ok(void) {
+    fresh();
+    touch("hdz_0003.mp4", 1);
+    rec_current_t cur = none();
+    char nn[REC_NAME_MAX];
+    CHECK(rec_set_hot(g_dir, "hdz_0003.mp4", true, &cur, nn, sizeof nn) == REC_OK);
+    CHECK(exists("hot_hdz_0003.mp4") && !exists("hot_hdz_0003.preview"));
+    cleanup();
+}
+
+static void test_open_preview(void) {
+    fresh();
+    touch("hdz_0004.mp4", 1);
+    touch("hdz_0004.preview", 7);
+    touch("hdz_0005.mp4", 1);
+    touch("orphan.preview", 1);
+    rec_current_t cur = none();
+    int fd = -1;
+    uint64_t sz = 0;
+    CHECK(rec_open_preview(g_dir, "hdz_0004.mp4", &cur, &fd, &sz) == REC_OK);
+    CHECK(fd >= 0 && sz == 7);
+    close(fd);
+    CHECK(rec_open_preview(g_dir, "hdz_0005.mp4", &cur, &fd, &sz) == REC_NOT_FOUND);
+    CHECK(rec_open_preview(g_dir, "orphan.mp4", &cur, &fd, &sz) == REC_NOT_FOUND);
+    strcpy(cur.named, "hdz_0004.mp4");
+    CHECK(rec_open_preview(g_dir, "hdz_0004.mp4", &cur, &fd, &sz) == REC_BUSY);
+    char out[REC_NAME_MAX];
+    CHECK(rec_preview_name("hdz_1.mp4", out, sizeof out) && strcmp(out, "hdz_1.preview") == 0);
+    cleanup();
+}
+
 int main(void) {
     test_name_valid();
     test_parse_stars();
@@ -365,6 +452,12 @@ int main(void) {
     test_unhot_target_exists();
     test_hot_busy();
     test_open_video();
+    test_preview_flag();
+    test_list_skips_preview();
+    test_delete_removes_preview();
+    test_hot_renames_preview();
+    test_hot_without_preview_ok();
+    test_open_preview();
     printf("PASS test_recordings\n");
     return 0;
 }

@@ -55,6 +55,17 @@ static bool thumb_name(const char *name, char *out, size_t cap) {
     return true;
 }
 
+/* <name without extension>.preview ; the recorder writes it beside the clip. */
+bool rec_preview_name(const char *name, char *out, size_t cap) {
+    const char *dot = strrchr(name, '.');
+    if (!dot) return false;
+    size_t base = (size_t)(dot - name);
+    if (base + 9 > cap) return false;
+    memcpy(out, name, base);
+    memcpy(out + base, ".preview", 9);
+    return true;
+}
+
 static bool star_name(const char *name, char *out, size_t cap) {
     int n = snprintf(out, cap, "%s%s", name, REC_STAR_SUFFIX);
     return n > 0 && (size_t)n < cap;
@@ -283,6 +294,8 @@ rec_status_t rec_list_json(const char *dir, const rec_current_t *cur, char **jso
         const char *dot = strrchr(en->name, '.');
         char tn[REC_NAME_MAX + 8], sn[REC_NAME_MAX + 16];
         bool has_thumb = thumb_name(en->name, tn, sizeof tn) && is_regular(dir, tn, NULL);
+        char pn[REC_NAME_MAX + 12];
+        bool has_preview = rec_preview_name(en->name, pn, sizeof pn) && is_regular(dir, pn, NULL);
         int stars[REC_MAX_STARS];
         int ns = 0;
         if (star_name(en->name, sn, sizeof sn)) {
@@ -306,7 +319,8 @@ rec_status_t rec_list_json(const char *dir, const rec_current_t *cur, char **jso
                i ? "," : "", en->name, dot + 1, (unsigned long long)en->size,
                (long long)en->mtime, has_hot_prefix(en->name) ? "true" : "false");
         for (int k = 0; k < ns; k++) sb_add(&s, "%s%d", k ? "," : "", stars[k]);
-        sb_add(&s, "],\"has_thumb\":%s,\"recording\":%s}", has_thumb ? "true" : "false",
+        sb_add(&s, "],\"has_thumb\":%s,\"preview\":%s,\"recording\":%s}",
+               has_thumb ? "true" : "false", has_preview ? "true" : "false",
                rec_is_current(cur, en->name) ? "true" : "false");
     }
     sb_add(&s, "]}");
@@ -326,8 +340,9 @@ rec_status_t rec_delete(const char *dir, const char *name, const rec_current_t *
     if (!rec_name_valid(name)) return REC_NOT_FOUND;
     if (!is_regular(dir, name, NULL)) return REC_NOT_FOUND;
     if (rec_is_current(cur, name)) return REC_BUSY;
-    char tn[REC_NAME_MAX + 8], sn[REC_NAME_MAX + 16], p[PATH_MAX];
+    char tn[REC_NAME_MAX + 8], sn[REC_NAME_MAX + 16], pn[REC_NAME_MAX + 12], p[PATH_MAX];
     if (!join(p, sizeof p, dir, name) || unlink(p) != 0) return REC_IO;
+    if (rec_preview_name(name, pn, sizeof pn) && join(p, sizeof p, dir, pn)) unlink(p);
     if (thumb_name(name, tn, sizeof tn) && join(p, sizeof p, dir, tn)) unlink(p);
     if (star_name(name, sn, sizeof sn) && join(p, sizeof p, dir, sn)) unlink(p);
     return REC_OK;
@@ -361,15 +376,20 @@ rec_status_t rec_set_hot(const char *dir, const char *name, bool hot, const rec_
 
     char st_src[REC_NAME_MAX + 16], st_dst[REC_NAME_MAX + 16];
     char th_src[REC_NAME_MAX + 8], th_dst[REC_NAME_MAX + 8];
+    char pv_src[REC_NAME_MAX + 12], pv_dst[REC_NAME_MAX + 12];
     if (!thumb_name(name, th_src, sizeof th_src) || !thumb_name(target, th_dst, sizeof th_dst) ||
+        !rec_preview_name(name, pv_src, sizeof pv_src) ||
+        !rec_preview_name(target, pv_dst, sizeof pv_dst) ||
         !star_name(name, st_src, sizeof st_src) || !star_name(target, st_dst, sizeof st_dst))
         return REC_IO;
 
-    if (path_exists(dir, target) || path_exists(dir, th_dst) || path_exists(dir, st_dst))
+    if (path_exists(dir, target) || path_exists(dir, th_dst) ||
+        path_exists(dir, pv_dst) || path_exists(dir, st_dst))
         return REC_EXISTS;
 
     if (!rename_in(dir, name, target)) return REC_IO;
     if (path_exists(dir, th_src) && !rename_in(dir, th_src, th_dst)) return REC_IO;
+    if (path_exists(dir, pv_src) && !rename_in(dir, pv_src, pv_dst)) return REC_IO;
     if (path_exists(dir, st_src) && !rename_in(dir, st_src, st_dst)) return REC_IO;
     strcpy(new_name, target);
     return REC_OK;
@@ -414,4 +434,14 @@ rec_status_t rec_open_thumb(const char *dir, const char *name, int *fd, uint64_t
     if (!thumb_name(name, tn, sizeof tn)) return REC_NOT_FOUND;
     if (!is_regular(dir, name, NULL)) return REC_NOT_FOUND;
     return open_regular(dir, tn, fd, size);
+}
+
+rec_status_t rec_open_preview(const char *dir, const char *name, const rec_current_t *cur, int *fd,
+                              uint64_t *size) {
+    if (!rec_name_valid(name)) return REC_NOT_FOUND;
+    char pn[REC_NAME_MAX + 12];
+    if (!rec_preview_name(name, pn, sizeof pn)) return REC_NOT_FOUND;
+    if (!is_regular(dir, name, NULL)) return REC_NOT_FOUND;
+    if (rec_is_current(cur, name)) return REC_BUSY;
+    return open_regular(dir, pn, fd, size);
 }

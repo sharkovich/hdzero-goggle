@@ -19,6 +19,7 @@ typedef enum {
     R_LIST,
     R_CLIP,
     R_THUMB,
+    R_PREVIEW,
     R_HOT,
 } route_t;
 
@@ -206,6 +207,10 @@ static route_t match(const http_req_t *req, char name[REC_NAME_MAX], bool *metho
         *method_ok = m == HTTP_GET;
         return R_THUMB;
     }
+    if (!strcmp(slash, "/preview")) {
+        *method_ok = m == HTTP_GET || m == HTTP_HEAD;
+        return R_PREVIEW;
+    }
     if (!strcmp(slash, "/hot")) {
         *method_ok = m == HTTP_POST;
         return R_HOT;
@@ -242,27 +247,12 @@ static void h_auth(api_ctx_t *c, const char *body, size_t body_len, uint32_t now
     }
 }
 
-static void h_clip(api_ctx_t *c, const http_req_t *req, const char *name, const rec_current_t *cur,
-                   api_resp_t *out) {
-    if (req->method == HTTP_DELETE) {
-        rec_status_t s = rec_delete(c->rec_dir, name, cur);
-        if (s != REC_OK) {
-            fail_rec(out, s);
-            return;
-        }
-        out->status = 204;
-        return;
-    }
-    int fd = -1;
-    uint64_t size = 0;
-    rec_status_t s = rec_open_video(c->rec_dir, name, cur, &fd, &size);
-    if (s != REC_OK) {
-        fail_rec(out, s);
-        return;
-    }
+/* Range-aware file response shared by the clip and preview routes; takes ownership of fd. */
+static void serve_file(const http_req_t *req, const char *name, const char *ctype, bool allow_download,
+                       int fd, uint64_t size, api_resp_t *out) {
     uint64_t first = 0, last = size ? size - 1 : 0;
     http_range_t rt = http_parse_range(req->range, size, &first, &last);
-    out->content_type = ends_with_ci(name, ".ts") ? "video/mp2t" : "video/mp4";
+    out->content_type = ctype;
     add_extra(out, "Accept-Ranges: bytes\r\n");
     if (rt == HTTP_RANGE_UNSAT) {
         close(fd);
@@ -284,7 +274,7 @@ static void h_clip(api_ctx_t *c, const http_req_t *req, const char *name, const 
         out->file_len = size;
     }
     /* download=1 as an exact &-separated pair */
-    const char *q = req->query;
+    const char *q = allow_download ? req->query : "";
     while (*q) {
         const char *amp = strchr(q, '&');
         size_t n = amp ? (size_t)(amp - q) : strlen(q);
@@ -301,6 +291,39 @@ static void h_clip(api_ctx_t *c, const http_req_t *req, const char *name, const 
     } else {
         out->fd = fd;
     }
+}
+
+static void h_clip(api_ctx_t *c, const http_req_t *req, const char *name, const rec_current_t *cur,
+                   api_resp_t *out) {
+    if (req->method == HTTP_DELETE) {
+        rec_status_t s = rec_delete(c->rec_dir, name, cur);
+        if (s != REC_OK) {
+            fail_rec(out, s);
+            return;
+        }
+        out->status = 204;
+        return;
+    }
+    int fd = -1;
+    uint64_t size = 0;
+    rec_status_t s = rec_open_video(c->rec_dir, name, cur, &fd, &size);
+    if (s != REC_OK) {
+        fail_rec(out, s);
+        return;
+    }
+    serve_file(req, name, ends_with_ci(name, ".ts") ? "video/mp2t" : "video/mp4", true, fd, size, out);
+}
+
+static void h_preview(api_ctx_t *c, const http_req_t *req, const char *name, const rec_current_t *cur,
+                      api_resp_t *out) {
+    int fd = -1;
+    uint64_t size = 0;
+    rec_status_t s = rec_open_preview(c->rec_dir, name, cur, &fd, &size);
+    if (s != REC_OK) {
+        fail_rec(out, s);
+        return;
+    }
+    serve_file(req, name, "video/mp4", false, fd, size, out);
 }
 
 static void h_thumb(api_ctx_t *c, const char *name, api_resp_t *out) {
@@ -390,7 +413,7 @@ static void api_dispatch(api_ctx_t *c, const http_req_t *req, const char *body, 
 
     rec_current_t cur;
     memset(&cur, 0, sizeof cur);
-    if (rt == R_LIST || rt == R_CLIP || rt == R_HOT) rec_current(c->rec_dir, c->now_recording, &cur);
+    if (rt == R_LIST || rt == R_CLIP || rt == R_PREVIEW || rt == R_HOT) rec_current(c->rec_dir, c->now_recording, &cur);
     switch (rt) {
     case R_LIST: {
         char *json = NULL;
@@ -402,6 +425,7 @@ static void api_dispatch(api_ctx_t *c, const http_req_t *req, const char *body, 
     }
     case R_CLIP: h_clip(c, req, name, &cur, out); return;
     case R_THUMB: h_thumb(c, name, out); return;
+    case R_PREVIEW: h_preview(c, req, name, &cur, out); return;
     case R_HOT: h_hot(c, name, &cur, body, body_len, out); return;
     default: fail(out, 404, "not_found"); return;
     }
