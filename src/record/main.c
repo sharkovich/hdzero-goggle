@@ -268,11 +268,45 @@ static void record_closeFile(RecordContext_t *recCtx, const char *reason) {
     rec_dbg_log("record_close begin reason=%s file='%s' frames=%u bytes=%llu",
                 reason, filePath, recCtx->nbFramesTotal,
                 (unsigned long long)bytes);
+    if (recCtx->preview) preview_stop(recCtx->preview); // queues the close; never waits
     FFPackCloseResult_t result = ffpack_close(recCtx->ff);
     if (result.flush < 0 || result.trailer < 0 || result.io < 0) record_close_error = EIO;
     recCtx->ff = NULL;
     rec_dbg_log("record_close end reason=%s file='%s' flush=%d trailer=%d io=%d",
                 reason, filePath, result.flush, result.trailer, result.io);
+}
+
+/* Begin the preview of the clip just opened as sFile. Only queues; the writer
+ * opens <base>.preview at the live encoder's next IDR, requested here. Audio
+ * follows the main file's AAC parameters. */
+static void record_previewStart(RecordContext_t *recCtx, const char *sFile,
+                                bool aac, int sampleRate, int channels, int bitsPerSample) {
+    if (!recCtx->preview) return;
+
+    VencParams_t live;
+    bool started = vi2live_started(recCtx->vvLive);
+    if (started) {
+        live = recCtx->vvLive->veParams; // what the running encoder really emits
+    } else {
+        ZeroMemory(&live, sizeof(live));
+        conf_loadVencParamsForLive(recCtx->confFile, &live);
+    }
+    if (live.codecType != PT_H264) {
+        rec_dbg_log("preview skipped: live encoder is not H.264");
+        return;
+    }
+
+    preview_info_t info = {
+        .width = live.width,
+        .height = live.height,
+        .fps = live.fps,
+        .audio = aac,
+        .sample_rate = sampleRate,
+        .channels = channels,
+        .bits_per_sample = bitsPerSample,
+    };
+    preview_start(recCtx->preview, sFile, &info);
+    if (started) vi2venc_requestIFrame(recCtx->vvLive);
 }
 
 void record_stop(RecordContext_t *recCtx) {
@@ -456,6 +490,9 @@ int record_start(RecordContext_t *recCtx) {
     if (ret != SUCCESS) {
         goto failed;
     }
+    record_previewStart(recCtx, sFile,
+                        recCtx->params.enableAudio && PT_AAC == aeParams.codecType,
+                        aiParams.sampleRate, aiParams.channels, aiParams.bitsPerSample);
 
     ret = vi2venc_start(recCtx->vv, NULL);
     if (ret != SUCCESS) {
@@ -609,6 +646,13 @@ bool record_pack(RecordContext_t *recCtx) {
     if (ffpack_start(ff) != 0) {
         goto failed;
     }
+    if (recCtx->params.enableAudio) {
+        AencAttr_t *aeParams = &recCtx->aa->aeAttr;
+        record_previewStart(recCtx, sFile, PT_AAC == aeParams->Type,
+                            aeParams->sampleRate, aeParams->channels, aeParams->bitsPerSample);
+    } else {
+        record_previewStart(recCtx, sFile, false, 0, 0, 0);
+    }
 
     recCtx->tickBegin = get_tickCount();
     recCtx->nbFileIndex++;
@@ -727,6 +771,12 @@ int vvLive_onFrame(void *vvPtr, uint8_t *frameData, int frameLen, VencFrameType_
     avshare_addvid(frameData, frameLen, frameType, pts2);
     recCtx->nbFramesLive++;
 
+    if (recCtx->preview) {
+        bool key = frameType == FRAME_typeI;
+        preview_video(recCtx->preview, frameData, frameLen, key, pts,
+                      key ? recCtx->spspps.pBuffer : NULL, key ? recCtx->spspps.nLength : 0);
+    }
+
     return 0;
 }
 
@@ -768,6 +818,8 @@ int aa_onFrame(void *aaPtr, uint8_t *frameData, int frameLen, uint64_t pts, void
     recCtx->nbAudioFrames++;
 
     pthread_mutex_unlock(&recCtx->mutex);
+
+    if (recCtx->preview) preview_audio(recCtx->preview, frameData, frameLen, pts);
 
     return 0;
 }
@@ -983,15 +1035,26 @@ static inline void live_stop(RecordContext_t *recCtx) {
     }
 }
 
+/* The live encoder runs while a live consumer is connected or a recording is
+ * running (it feeds the clip's preview). avshare only takes frames while
+ * rtspLive is connected, as before. */
 static inline void live_run(RecordContext_t *recCtx) {
-    if (control_paused) return;
-    if (avshare_connected(MEDIA_VIDEO)) {
-        if (recCtx->enableLive && !vi2live_started(recCtx->vvLive)) {
+    static bool consumerBefore;
+    bool consumer = avshare_connected(MEDIA_VIDEO);
+    if (preview_live_should_run(consumer, recCtx->ff != NULL, control_paused, recCtx->enableLive)) {
+        if (!vi2live_started(recCtx->vvLive)) {
             live_start(recCtx);
+        } else if (consumer != consumerBefore) {
+            // Encoder kept running for the preview across a consumer change.
+            // Give the consumer what an encoder restart used to: a clean ring
+            // on disconnect, an IDR (SPS/PPS first) on connect.
+            if (consumer) vi2venc_requestIFrame(recCtx->vvLive);
+            else avshare_reset();
         }
     } else {
         live_stop(recCtx);
     }
+    consumerBefore = consumer;
 }
 
 void record_checkConf(RecordContext_t *recCtx, char *confSet) {
@@ -1270,12 +1333,25 @@ int main(int argc, char *argv[]) {
     recCtx.ao = ai2ao_initSys();
     avshare_init();
 
+    {
+        // minDiskSize is in MB (the main recording stops below it); the preview
+        // stops at twice that, before the main recording's full check triggers.
+        uint64_t const previewMinFree = 2ull * recCtx.params.minDiskSize * 1024 * 1024;
+        recCtx.preview = preview_create(&preview_ffpack_ops, NULL, PREVIEW_QUEUE_BYTES, previewMinFree);
+        if (recCtx.preview == NULL) LOGE("preview unavailable, recording without previews");
+    }
+
     main_loop(&recCtx, argc <= 1);
 
 failed:
     LOGD("exit ...");
 
     record_stop(&recCtx);
+    // The live encoder feeds the preview: join its thread before freeing it.
+    if (recCtx.vvLive != NULL) live_stop(&recCtx);
+    // After the main file is closed: joins the writer, may wait on the card.
+    preview_destroy(recCtx.preview);
+    recCtx.preview = NULL;
     ai2ao_deinitSys(recCtx.ao);
     ai2aenc_deinitSys(recCtx.aa);
     vi2live_deinitSys(recCtx.vvLive);
