@@ -1034,7 +1034,7 @@ int live_start(RecordContext_t *recCtx) {
     return SUCCESS;
 
 failed:
-    LOGE("start failed: %d", ret);
+    // Callers log: live_run retries with backoff and logs once per state.
     vi2venc_stop(recCtx->vvLive, !record_isGoing(recCtx->vv));
     return ret;
 }
@@ -1049,12 +1049,40 @@ static inline void live_stop(RecordContext_t *recCtx) {
 /* The live encoder runs while a live consumer is connected or a recording is
  * running (it feeds the clip's preview). avshare only takes frames while
  * rtspLive is connected, as before. */
+#define LIVE_RETRY_FIRST_MS 1000
+#define LIVE_RETRY_MAX_MS 10000
+
 static inline void live_run(RecordContext_t *recCtx) {
-    static bool consumerBefore;
+    static bool consumerBefore, recordingBefore;
+    // A failed start is retried with exponential backoff (each try creates and
+    // destroys VI/VENC channels on the capture the main recording uses). The
+    // backoff and the one failure log reset on success or a state change.
+    static uint32_t retryAt, retryMs;
+    static bool failLogged;
     bool consumer = avshare_connected(MEDIA_VIDEO);
-    if (preview_live_should_run(consumer, recCtx->ff != NULL, control_paused, recCtx->enableLive)) {
+    bool recording = recCtx->ff != NULL;
+    if (consumer != consumerBefore || recording != recordingBefore) {
+        retryMs = 0;
+        failLogged = false;
+    }
+    if (preview_live_should_run(consumer, recording, control_paused, recCtx->enableLive)) {
         if (!vi2live_started(recCtx->vvLive)) {
-            live_start(recCtx);
+            uint32_t now = get_tickCount();
+            if (retryMs == 0 || (int32_t)(now - retryAt) >= 0) {
+                int ret = live_start(recCtx);
+                if (ret == SUCCESS) {
+                    retryMs = 0;
+                    failLogged = false;
+                } else {
+                    if (!failLogged) {
+                        LOGE("live start failed: %d (retrying with backoff)", ret);
+                        failLogged = true;
+                    }
+                    retryMs = retryMs ? retryMs * 2 : LIVE_RETRY_FIRST_MS;
+                    if (retryMs > LIVE_RETRY_MAX_MS) retryMs = LIVE_RETRY_MAX_MS;
+                    retryAt = now + retryMs;
+                }
+            }
         } else if (consumer != consumerBefore) {
             // Encoder kept running for the preview across a consumer change.
             // Give the consumer what an encoder restart used to: a clean ring
@@ -1064,8 +1092,10 @@ static inline void live_run(RecordContext_t *recCtx) {
         }
     } else {
         live_stop(recCtx);
+        retryMs = 0; // next time it should run, try at once
     }
     consumerBefore = consumer;
+    recordingBefore = recording;
 }
 
 void record_checkConf(RecordContext_t *recCtx, char *confSet) {
@@ -1253,7 +1283,8 @@ void main_loop(RecordContext_t *recCtx, bool retryLegacyConf) {
             recCtx->enableLive = true;
             // for debug only
             if (!vi2live_started(recCtx->vvLive)) {
-                live_start(recCtx);
+                int ret = live_start(recCtx);
+                if (ret != SUCCESS) LOGE("live start failed: %d", ret);
             }
             break;
         case LIVE_cmdSTOP:
