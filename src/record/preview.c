@@ -50,7 +50,11 @@ struct preview {
     int clip;            /* CLIP_* */
     unsigned clip_gen;
     unsigned next_gen;
-    uint64_t base_pts;
+    uint64_t base_pts;   /* video pts of the clip's first (IDR) frame */
+    uint64_t video_last; /* latest queued video pts, relative to base_pts */
+    bool audio_based;    /* audio_base set for this clip */
+    uint64_t audio_first; /* pts of the clip's first audio frame ... */
+    uint64_t audio_at;    /* ... and the preview time it was placed at */
     char clip_path[PREVIEW_PATH_MAX]; /* preview path of the current clip */
     preview_info_t clip_info;
     item_t *close_item; /* the current clip's CLOSE, preallocated by start */
@@ -210,6 +214,8 @@ void preview_video(preview_t *p, const uint8_t *data, size_t len, bool key, uint
             fail_clip(p, frame && open ? "queue full" : "out of memory");
         } else {
             p->base_pts = pts_us;
+            p->video_last = 0;
+            p->audio_based = false;
             open->gen = p->clip_gen;
             open->info = p->clip_info;
             memcpy(open->path, p->clip_path, PREVIEW_PATH_MAX);
@@ -226,6 +232,8 @@ void preview_video(preview_t *p, const uint8_t *data, size_t len, bool key, uint
         } else {
             frame->gen = p->clip_gen;
             frame->pts = pts_us - p->base_pts;
+            if (frame->pts > p->video_last)
+                p->video_last = frame->pts;
             push(p, frame);
             queued = true;
         }
@@ -245,12 +253,20 @@ void preview_audio(preview_t *p, const uint8_t *data, size_t len, uint64_t pts_u
 
     pthread_mutex_lock(&p->lock);
     bool queued = false;
-    if (p->clip == CLIP_RUNNING && pts_us >= p->base_pts) {
+    /* Audio has its own clock: like the main writer, base it on its own first
+     * frame, placed at the video time elapsed when it arrives. Audio before
+     * the clip's first video frame, or older than that base, is dropped. */
+    if (p->clip == CLIP_RUNNING && !p->audio_based) {
+        p->audio_first = pts_us;
+        p->audio_at = p->video_last;
+        p->audio_based = true;
+    }
+    if (p->clip == CLIP_RUNNING && p->audio_based && pts_us >= p->audio_first) {
         if (!frame || !fits(p, frame->cost)) {
             fail_clip(p, frame ? "queue full" : "out of memory");
         } else {
             frame->gen = p->clip_gen;
-            frame->pts = pts_us - p->base_pts;
+            frame->pts = pts_us - p->audio_first + p->audio_at;
             push(p, frame);
             queued = true;
         }

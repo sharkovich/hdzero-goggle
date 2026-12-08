@@ -218,8 +218,9 @@ static void waits_for_idr(void) {
           fake.calls[1].pts == 0 && fake.calls[1].len == 1000);
     CHECK(fake.calls[2].type == 'W' && fake.calls[2].stream == 0 && !fake.calls[2].key &&
           fake.calls[2].pts == 33333);
+    /* first audio is placed at the video time elapsed when it arrived */
     CHECK(fake.calls[3].type == 'W' && fake.calls[3].stream == 1 &&
-          fake.calls[3].pts == 10000);
+          fake.calls[3].pts == 33333);
     CHECK(stats(p).opened == 1);
     finish(p, __func__);
 }
@@ -227,12 +228,46 @@ static void waits_for_idr(void) {
 static void audio_before_base_dropped(void) {
     preview_t *p = make(PREVIEW_QUEUE_BYTES);
     preview_start(p, "a.mp4", &info);
+    preview_audio(p, frame, 300, 1990000); /* before the clip's first video: dropped */
     key(p, 2000000);
-    preview_audio(p, frame, 300, 1990000);
-    preview_audio(p, frame, 300, 2000000);
+    preview_audio(p, frame, 300, 2000000); /* audio base: preview time 0 */
+    preview_audio(p, frame, 300, 1999000); /* older than the audio base: dropped */
+    preview_audio(p, frame, 300, 2021333);
     CHECK(preview_wait_idle(p, 1000));
-    CHECK(count('W') == 2);
+    CHECK(count('W') == 3);
     CHECK(fake.calls[2].stream == 1 && fake.calls[2].pts == 0);
+    CHECK(fake.calls[3].stream == 1 && fake.calls[3].pts == 21333);
+    finish(p, __func__);
+}
+
+/* Audio and video come from different clocks: audio must not be compared
+ * with or subtracted from the video base. */
+static void audio_own_clock(void) {
+    preview_t *p = make(PREVIEW_QUEUE_BYTES);
+    preview_start(p, "a.mp4", &info);
+    key(p, 5000000);
+    inter(p, 5040000);
+    preview_audio(p, frame, 300, 900000000);
+    inter(p, 5080000);
+    preview_audio(p, frame, 300, 900021333);
+    preview_stop(p);
+    CHECK(preview_wait_idle(p, 1000));
+    CHECK(count('W') == 5);
+    CHECK(fake.calls[3].stream == 1 && fake.calls[3].pts == 40000);
+    CHECK(fake.calls[5].stream == 1 && fake.calls[5].pts == 61333);
+    CHECK(stats(p).failed == 0);
+
+    /* audio clock behind video (smaller values) works too */
+    fake_reset();
+    preview_start(p, "b.mp4", &info);
+    key(p, 900000000);
+    inter(p, 900040000);
+    preview_audio(p, frame, 300, 1000);
+    preview_audio(p, frame, 300, 22333);
+    CHECK(preview_wait_idle(p, 1000));
+    CHECK(count('W') == 4);
+    CHECK(fake.calls[3].stream == 1 && fake.calls[3].pts == 40000);
+    CHECK(fake.calls[4].stream == 1 && fake.calls[4].pts == 61333);
     finish(p, __func__);
 }
 
@@ -399,6 +434,7 @@ int main(void) {
     name_cases();
     waits_for_idr();
     audio_before_base_dropped();
+    audio_own_clock();
     stop_then_frames_ignored();
     restart_closes_previous();
     write_error_fails_clip();
