@@ -128,7 +128,7 @@
   // Second tap: live view, download (.ts can't play in browsers) or player.
   function activate(c) {
     if (c.recording) { location.href = '/'; return; }
-    if (String(c.ext).toLowerCase() === 'ts') { location.href = url(c.file) + '?download=1'; return; }
+    if (!c.preview && String(c.ext).toLowerCase() === 'ts') { location.href = url(c.file) + '?download=1'; return; }
     openPlayer(c);
   }
 
@@ -175,21 +175,25 @@
     closePlayer();
     var top = el('div', 'top');
     top.appendChild(el('div', 'name', c.file));
+    if (c.preview) top.appendChild(el('div', 'badge', 'Preview'));
     var x = btn('\u2715', hidePlayer, 'close');
     x.setAttribute('aria-label', 'Close');
     top.appendChild(x);
     player.appendChild(top);
     var v = el('video');
     v.controls = true; v.setAttribute('playsinline', ''); v.autoplay = true;
-    v.onerror = function () {
+    function fail() {
       if (!v.getAttribute('src')) return;
       v.remove(); s.remove();
       var fb = el('div', 'fallback');
       fb.appendChild(el('div', '', "This browser can't play this clip \u2014 download it instead"));
       fb.appendChild(link('Download', url(c.file) + '?download=1', true));
       player.appendChild(fb);
-    };
-    v.src = url(c.file);
+    }
+    v.onerror = fail;
+    // Unsupported codec (HEVC on Chromium) loads metadata but has no picture.
+    v.onloadedmetadata = function () { if (v.videoWidth === 0) fail(); };
+    v.src = url(c.file) + (c.preview ? '/preview' : '');
     player.appendChild(v);
     var s = el('div'); s.id = 'stars';
     (c.stars || []).forEach(function (t) {
@@ -229,8 +233,9 @@
     if (w) m += ' \u00b7 ' + w;
     bot.appendChild(el('div', 'meta', m));
     t.appendChild(bot);
-    var pl = el('div', 'play' + (c.recording || isTs ? '' : ' icon'));
-    pl.appendChild(el('span', '', c.recording ? 'Watch live' : isTs ? 'Download to play' : '\u25b6'));
+    var dl = isTs && !c.preview;
+    var pl = el('div', 'play' + (c.recording || dl ? '' : ' icon'));
+    pl.appendChild(el('span', '', c.recording ? 'Watch live' : dl ? 'Download to play' : '\u25b6'));
     t.appendChild(pl);
     var mb = btn('\u22ee', function (e) { e.stopPropagation(); menu(c); }, 'more-menu');
     mb.setAttribute('aria-label', 'Actions for ' + f);
