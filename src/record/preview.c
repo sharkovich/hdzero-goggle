@@ -76,6 +76,13 @@ bool preview_name(const char *clip_path, char *out, size_t cap) {
     return true;
 }
 
+size_t preview_adts_header_len(const uint8_t *data, size_t len) {
+    if (data == NULL || len < 7 || data[0] != 0xFF || (data[1] & 0xF0) != 0xF0)
+        return 0;
+    size_t hdr = (data[1] & 0x01) ? 7 : 9; /* protection_absent */
+    return len >= hdr ? hdr : 0;
+}
+
 bool preview_live_should_run(bool consumer, bool recording, bool paused, bool enabled) {
     return enabled && !paused && (consumer || recording);
 }

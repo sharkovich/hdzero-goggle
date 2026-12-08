@@ -52,6 +52,9 @@ void preview_audio(preview_t *p, const uint8_t *data, size_t len, uint64_t pts_u
 void preview_stop(preview_t *p);
 bool preview_wait_idle(preview_t *p, int timeout_ms); /* queue empty, writer not in a call */
 void preview_stats(preview_t *p, preview_stats_t *out);
+/* ADTS header length (7, or 9 with CRC) when data starts with an ADTS sync word and
+ * len covers the whole header; 0 otherwise (not ADTS, too short, NULL). */
+size_t preview_adts_header_len(const uint8_t *data, size_t len);
 bool preview_live_should_run(bool consumer, bool recording, bool paused, bool enabled);
 
 #endif

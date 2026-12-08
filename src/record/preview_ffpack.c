@@ -112,6 +112,17 @@ static int pf_write(void *m, int stream, const uint8_t *data, size_t len, bool k
     preview_mux_t *mux = m;
     if (stream < 0 || stream > 1 || mux->stream[stream] < 0)
         return 0; /* e.g. audio for a clip opened without audio: ignore */
+    if (stream == 1) {
+        /* AENC emits ADTS; the fragmented mp4 muxer needs raw AAC (the
+         * AudioSpecificConfig is supplied at open). */
+        size_t hdr = preview_adts_header_len(data, len);
+        if (hdr > 0) {
+            if (len <= hdr)
+                return 0; /* header only, nothing to write */
+            data += hdr;
+            len -= hdr;
+        }
+    }
     /* ffpack time base is 1/100000 (10 us). */
     return ffpack_input(mux->ff, mux->stream[stream], (uint8_t *)data, (int)len, key,
                         pts_us / 10) < 0 ? -1 : 0;

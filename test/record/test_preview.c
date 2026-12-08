@@ -430,7 +430,22 @@ static void live_should_run_table(void) {
     printf("PASS %s\n", __func__);
 }
 
+static void adts_header_len_cases(void) {
+    const uint8_t h7[] = {0xFF, 0xF1, 0x50, 0x80, 0x01, 0x00, 0x00, 0xAA};
+    const uint8_t h9[] = {0xFF, 0xF0, 0x50, 0x80, 0x01, 0x00, 0x00, 0x11, 0x22, 0xAA};
+    const uint8_t raw[] = {0x21, 0x10, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00};
+    CHECK(preview_adts_header_len(h7, sizeof(h7)) == 7);
+    CHECK(preview_adts_header_len(h9, sizeof(h9)) == 9);
+    CHECK(preview_adts_header_len(raw, sizeof(raw)) == 0);
+    CHECK(preview_adts_header_len(h7, 6) == 0);
+    CHECK(preview_adts_header_len(h9, 8) == 0);
+    CHECK(preview_adts_header_len(h7, 0) == 0);
+    CHECK(preview_adts_header_len(NULL, 10) == 0);
+    printf("PASS %s\n", __func__);
+}
+
 int main(void) {
+    adts_header_len_cases();
     name_cases();
     waits_for_idr();
     audio_before_base_dropped();
