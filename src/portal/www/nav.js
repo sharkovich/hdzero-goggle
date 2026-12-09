@@ -1,0 +1,1 @@
+/* Bottom tab bar shared by all portal pages. */
