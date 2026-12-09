@@ -1,6 +1,7 @@
 /* Bottom tab bar shared by all portal pages. Load with <script src="/nav.js" defer>.
  * A page with <body data-autohide> gets a bar that hides 3 s after load and after
- * each tap, and comes back on any tap (used over the live video). */
+ * each tap, and comes back on any tap (used over the live video). While it is
+ * shown there, <body> has class tabs-shown. */
 (function () {
   'use strict';
   var HIDE_MS = 3000;
@@ -38,10 +39,14 @@
 
   if (!document.body.hasAttribute('data-autohide')) return;
   var timer = 0;
+  function shown(on) {
+    nav.classList.toggle('tabs-hidden', !on);
+    document.body.classList.toggle('tabs-shown', on);
+  }
   function show() {
-    nav.classList.remove('tabs-hidden');
+    shown(true);
     clearTimeout(timer);
-    timer = setTimeout(function () { nav.classList.add('tabs-hidden'); }, HIDE_MS);
+    timer = setTimeout(function () { shown(false); }, HIDE_MS);
   }
   // Passive: the page's own tap handlers (tap to play) must still see every tap.
   document.addEventListener('click', show, { passive: true });
