@@ -77,6 +77,7 @@ static UsageEnvironment *g_env;
 static char g_ip_str[INET_ADDRSTRLEN];
 static uint32_t g_ip; // network byte order
 static bool g_captive; // -i given: DNS hijack + redirects (AP mode)
+static http_log_limit_t g_404_log; // client-mode 404 log lines, capped per second
 static std::string g_url;
 static Conn *g_conns[MAX_CONNS];
 static fanout_t *g_fanout;
@@ -386,10 +387,16 @@ static bool conn_route(Conn *c) {
         break;
     case HTTP_REDIRECT:
         if (!g_captive) {
-            char sum[128];
-            http_request_line_summary(c->req, c->req_len, sum, sizeof sum);
-            printf("http: 404 %s\n", sum);
-            fflush(stdout);
+            unsigned dropped;
+            if (http_log_limit(&g_404_log, now_ms(), &dropped)) {
+                char sum[128];
+                http_request_line_summary(c->req, c->req_len, sum, sizeof sum);
+                if (dropped > 0)
+                    printf("http: 404 %s (+%u suppressed)\n", sum, dropped);
+                else
+                    printf("http: 404 %s\n", sum);
+                fflush(stdout);
+            }
         }
         n = g_captive ? http_write_redirect(c->head, sizeof(c->head), g_ip_str)
                       : http_write_not_found(c->head, sizeof(c->head));

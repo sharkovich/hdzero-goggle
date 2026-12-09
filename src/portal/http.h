@@ -24,6 +24,19 @@ http_route_t http_route(const char *buf, size_t len);
 // (excluding the NUL), truncated to cap - 1. Never reads past len.
 size_t http_request_line_summary(const char *buf, size_t len, char *out, size_t cap);
 
+// Rate limit for per-request log lines: at most HTTP_LOG_LIMIT_PER_SEC lines in
+// each 1000 ms window (started by the first line after the previous window
+// ended). Returns true if a line may be printed at now_ms; then *dropped is the
+// number of lines refused since the last printed one (0 if none). Zero-init.
+#define HTTP_LOG_LIMIT_PER_SEC 5
+typedef struct {
+    uint32_t window_start;
+    unsigned count;      // lines printed in the current window
+    unsigned suppressed; // lines refused since the last printed line
+    bool started;
+} http_log_limit_t;
+bool http_log_limit(http_log_limit_t *l, uint32_t now_ms, unsigned *dropped);
+
 // Response header builders (not NUL-terminated). Return the length written,
 // or -1 if it does not fit in cap (or an argument is unreasonably long).
 int http_write_redirect(char *out, size_t cap, const char *ip);

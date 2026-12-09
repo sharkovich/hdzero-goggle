@@ -168,6 +168,33 @@ int main(void) {
     CHECK(n > 0 && !strstr(out, "Content-Length") && !strstr(out, "Content-Type"));
     CHECK(http_write_head(out, 20, 200, "text/plain", 0, "") == -1);
 
+    // 404 log rate limit: at most HTTP_LOG_LIMIT_PER_SEC lines per 1 s window;
+    // the first line printed after drops reports how many were dropped.
+    {
+        http_log_limit_t lim = {0};
+        unsigned dropped = 99;
+        for (int i = 0; i < HTTP_LOG_LIMIT_PER_SEC; i++) {
+            CHECK(http_log_limit(&lim, 1000 + (uint32_t)i, &dropped));
+            CHECK(dropped == 0);
+        }
+        CHECK(!http_log_limit(&lim, 1100, &dropped));
+        CHECK(!http_log_limit(&lim, 1999, &dropped));
+        CHECK(!http_log_limit(&lim, 1999, &dropped));
+        CHECK(http_log_limit(&lim, 2000, &dropped)); // new window
+        CHECK(dropped == 3);
+        CHECK(http_log_limit(&lim, 2001, &dropped));
+        CHECK(dropped == 0);
+        // Quiet for a while, no drops: nothing reported.
+        CHECK(http_log_limit(&lim, 9000, &dropped) && dropped == 0);
+        // Clock wrap: unsigned difference keeps windows working.
+        http_log_limit_t w = {0};
+        CHECK(http_log_limit(&w, 0xfffffff0u, &dropped) && dropped == 0);
+        for (int i = 1; i < HTTP_LOG_LIMIT_PER_SEC; i++)
+            CHECK(http_log_limit(&w, 0xfffffff0u, &dropped));
+        CHECK(!http_log_limit(&w, 0xfffffff8u, &dropped));
+        CHECK(http_log_limit(&w, 0xfffffff0u + 1000u, &dropped) && dropped == 1);
+    }
+
     printf("PASS test_http\n");
     return 0;
 }

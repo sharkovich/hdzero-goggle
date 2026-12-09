@@ -371,3 +371,19 @@ int http_write_head(char *out, size_t cap, int status, const char *content_type,
     memcpy(out, tmp, n);
     return (int)n;
 }
+
+bool http_log_limit(http_log_limit_t *l, uint32_t now_ms, unsigned *dropped) {
+    if (!l->started || (uint32_t)(now_ms - l->window_start) >= 1000u) {
+        l->started = true;
+        l->window_start = now_ms;
+        l->count = 0;
+    }
+    if (l->count >= HTTP_LOG_LIMIT_PER_SEC) {
+        l->suppressed++;
+        return false;
+    }
+    l->count++;
+    *dropped = l->suppressed;
+    l->suppressed = 0;
+    return true;
+}
