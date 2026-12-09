@@ -376,6 +376,21 @@ int record_start(RecordContext_t *recCtx) {
     }
     veParams.picFormat = MM_PIXEL_FORMAT_YVU_SEMIPLANAR_420;
 
+    // A thumbnail from the previous recording may still hold its VI/VENC
+    // channel (stop -> start while it runs): give it a bounded moment, then
+    // start the main encoder regardless -- never fail the recording over it.
+    if (jpegenc_busy()) {
+        int waitedMs = 0;
+        while (jpegenc_busy() && waitedMs < 2000) {
+            usleep(10 * 1000);
+            waitedMs += 10;
+        }
+        if (jpegenc_busy()) {
+            LOGW("thumbnail still busy after %d ms, starting main encoder anyway", waitedMs);
+            rec_dbg_log("record_start: thumbnail still busy after %d ms, continuing", waitedMs);
+        }
+    }
+
     ret = vi2venc_prepare(recCtx->vv, &viParams, &veParams, NULL);
     if (ret != 0) {
         goto failed;
@@ -1026,13 +1041,13 @@ int live_start(RecordContext_t *recCtx) {
         goto failed;
     }
 
+    recCtx->nbFramesLive = 0;
+    recCtx->ptsBaseLive = 0;
+
     ret = vi2venc_start(recCtx->vvLive, NULL);
     if (ret != SUCCESS) {
         goto failed;
     }
-
-    recCtx->nbFramesLive = 0;
-    recCtx->ptsBaseLive = 0;
 
     record_dumpViParams(&viParams);
     record_dumpVeParams(&veParams);

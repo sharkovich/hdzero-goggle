@@ -66,7 +66,8 @@ static void *pf_open(const char *path, const preview_info_t *info, const uint8_t
     if (mux->stream[0] < 0)
         goto failed;
 
-    if (info->audio) {
+    uint8_t asc[2];
+    if (info->audio && aac_lc_config(info->sample_rate, info->channels, asc)) {
         memset(&param, 0, sizeof(param));
         param.mediaType = AVMEDIA_TYPE_AUDIO;
         param.codecId = AV_CODEC_ID_AAC;
@@ -76,16 +77,15 @@ static void *pf_open(const char *path, const preview_info_t *info, const uint8_t
         mux->stream[1] = ffpack_newAudioStream(mux->ff, -1, &param);
         if (mux->stream[1] < 0)
             goto failed;
-        uint8_t asc[2];
-        if (aac_lc_config(info->sample_rate, info->channels, asc)) {
-            AVCodecParameters *cp = mux->ff->ofmtContext->streams[mux->stream[1]]->codecpar;
-            cp->extradata = av_mallocz(sizeof(asc) + AV_INPUT_BUFFER_PADDING_SIZE);
-            if (cp->extradata == NULL)
-                goto failed;
-            memcpy(cp->extradata, asc, sizeof(asc));
-            cp->extradata_size = sizeof(asc);
-        }
+        AVCodecParameters *cp = mux->ff->ofmtContext->streams[mux->stream[1]]->codecpar;
+        cp->extradata = av_mallocz(sizeof(asc) + AV_INPUT_BUFFER_PADDING_SIZE);
+        if (cp->extradata == NULL)
+            goto failed;
+        memcpy(cp->extradata, asc, sizeof(asc));
+        cp->extradata_size = sizeof(asc);
     }
+    /* else (no audio, or a rate/channel layout with no AAC-LC config): video
+     * only; stream[1] stays -1 so pf_write ignores audio. */
 
     if (ffpack_startWithOptions(mux->ff, PREVIEW_MOVFLAGS) != 0)
         goto failed;

@@ -52,7 +52,7 @@ struct preview {
     unsigned next_gen;
     uint64_t base_pts;   /* video pts of the clip's first (IDR) frame */
     uint64_t video_last; /* latest queued video pts, relative to base_pts */
-    bool audio_based;    /* audio_base set for this clip */
+    bool audio_based;    /* audio_first set for this clip */
     uint64_t audio_first; /* pts of the clip's first audio frame ... */
     uint64_t audio_at;    /* ... and the preview time it was placed at */
     char clip_path[PREVIEW_PATH_MAX]; /* preview path of the current clip */
