@@ -16,7 +16,7 @@ body {
   max-width: 1200px;
   margin: 0 auto;
   /* clear of the tab bar (nav.css) */
-  padding: 0 12px calc(var(--tabs-h) + env(safe-area-inset-bottom) + 24px);
+  padding: 0 12px calc(var(--tabs-h) + 24px);
 }
 
 header {
