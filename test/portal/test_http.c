@@ -107,6 +107,30 @@ int main(void) {
     CHECK(http_route(R("DELETE /api/recordings/a.mp4 HTTP/1.1\r\n\r\n")) == HTTP_API);
     CHECK(http_route(R("POST /api/auth HTTP/1.1\r\n\r\n")) == HTTP_API);
     CHECK(http_route(R("GET /apix HTTP/1.1\r\n\r\n")) == HTTP_REDIRECT);
+    CHECK(http_route(R("GET /recordings/ HTTP/1.1\r\n\r\n")) == HTTP_GALLERY);
+    CHECK(http_route(R("GET /recordings/?x=1 HTTP/1.1\r\n\r\n")) == HTTP_GALLERY);
+    CHECK(http_route(R("GET /recordings/x HTTP/1.1\r\n\r\n")) == HTTP_REDIRECT);
+    CHECK(http_route(R("GET /recordings// HTTP/1.1\r\n\r\n")) == HTTP_REDIRECT);
+
+    // Request-line summary for the 404 log: "METHOD path", query cut, <=96 path chars.
+    char sum[256];
+    size_t sl;
+    sl = http_request_line_summary(R("GET /foo/bar HTTP/1.1\r\nHost: x\r\n\r\n"), sum, sizeof sum);
+    CHECK(sl == 12 && strcmp(sum, "GET /foo/bar") == 0);
+    sl = http_request_line_summary(R("GET /foo?a=b&c=d HTTP/1.1\r\n\r\n"), sum, sizeof sum);
+    CHECK(strcmp(sum, "GET /foo") == 0 && sl == 8);
+    char lg[300];
+    memcpy(lg, "GET /", 5);
+    memset(lg + 5, 'a', 200);
+    memcpy(lg + 205, " HTTP/1.1\r\n\r\n", 13);
+    sl = http_request_line_summary(lg, 218, sum, sizeof sum);
+    CHECK(sl == 4 + 96 && strlen(sum) == sl);
+    CHECK(strncmp(sum, "GET /aaaa", 9) == 0 && sum[sl - 1] == 'a');
+    sl = http_request_line_summary(R("GET /a\x01" "b\x7f" "c HTTP/1.1\r\n\r\n"), sum, sizeof sum);
+    CHECK(strcmp(sum, "GET /a?b?c") == 0 && sl == 10);
+    sl = http_request_line_summary(R("GET /tiny HTTP/1.1\r\n\r\n"), sum, 6);
+    CHECK(sl == 5 && strcmp(sum, "GET /") == 0);
+    CHECK(http_request_line_summary(R("x"), sum, 0) == 0);
 
     http_req_t q;
     const char *rq = "POST /api/auth?a=1 HTTP/1.1\r\nHost: x\r\ncontent-length: 14\r\n"

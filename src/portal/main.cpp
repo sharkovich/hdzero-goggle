@@ -385,6 +385,12 @@ static bool conn_route(Conn *c) {
         c->state = CONN_SENDING;
         break;
     case HTTP_REDIRECT:
+        if (!g_captive) {
+            char sum[128];
+            http_request_line_summary(c->req, c->req_len, sum, sizeof sum);
+            printf("http: 404 %s\n", sum);
+            fflush(stdout);
+        }
         n = g_captive ? http_write_redirect(c->head, sizeof(c->head), g_ip_str)
                       : http_write_not_found(c->head, sizeof(c->head));
         c->state = CONN_SENDING;

@@ -11,12 +11,18 @@ typedef enum { HTTP_INCOMPLETE, HTTP_PAGE, HTTP_LIVE, HTTP_REDIRECT, HTTP_BAD,
 // Routes a request from the first len bytes of buf. Only the request line is
 // examined. HTTP_INCOMPLETE = header not terminated yet (read more);
 // HTTP_BAD = not HTTP or header larger than HTTP_MAX_HEADER (drop the
-// connection). GET /recordings -> GALLERY, GET /recordings.css -> GALLERY_CSS,
+// connection). GET /recordings (or /recordings/) -> GALLERY, GET /recordings.css -> GALLERY_CSS,
 // any method on /api or /api/... -> API,
 // GET / -> PAGE, GET /live -> LIVE, anything else -> REDIRECT (the caller
 // answers 404 instead when the captive portal is off, i.e. client mode).
 // Never reads past len; tolerates arbitrary binary input.
 http_route_t http_route(const char *buf, size_t len);
+
+// One-line log summary of a request: "METHOD path" from the request line, path
+// cut at '?' or the first space, at most 96 path chars, bytes <0x20 or >=0x7f
+// replaced by '?'. NUL-terminates when cap > 0; returns the length written
+// (excluding the NUL), truncated to cap - 1. Never reads past len.
+size_t http_request_line_summary(const char *buf, size_t len, char *out, size_t cap);
 
 // Response header builders (not NUL-terminated). Return the length written,
 // or -1 if it does not fit in cap (or an argument is unreasonably long).

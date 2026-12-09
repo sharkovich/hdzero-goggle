@@ -55,7 +55,8 @@ http_route_t http_route(const char *buf, size_t len) {
         return HTTP_API;
     if (mlen != 3 || memcmp(buf, "GET", 3) != 0)
         return HTTP_REDIRECT;
-    if (plen == 11 && memcmp(buf + ps, "/recordings", 11) == 0)
+    if ((plen == 11 && memcmp(buf + ps, "/recordings", 11) == 0) ||
+        (plen == 12 && memcmp(buf + ps, "/recordings/", 12) == 0))
         return HTTP_GALLERY;
     if (plen == 15 && memcmp(buf + ps, "/recordings.css", 15) == 0)
         return HTTP_GALLERY_CSS;
@@ -64,6 +65,35 @@ http_route_t http_route(const char *buf, size_t len) {
     if (plen == 5 && memcmp(buf + ps, "/live", 5) == 0)
         return HTTP_LIVE;
     return HTTP_REDIRECT;
+}
+
+size_t http_request_line_summary(const char *buf, size_t len, char *out, size_t cap) {
+    if (cap == 0)
+        return 0;
+    size_t o = 0, i = 0;
+    int in_path = 0;
+    size_t plen = 0;
+    while (i < len && o + 1 < cap) {
+        unsigned char ch = (unsigned char)buf[i];
+        if (ch == '\r' || ch == '\n')
+            break;
+        if (!in_path) {
+            if (ch == ' ') {
+                in_path = 1;
+                out[o++] = ' ';
+                i++;
+                continue;
+            }
+        } else if (ch == '?' || ch == ' ' || plen >= 96) {
+            break;
+        } else {
+            plen++;
+        }
+        out[o++] = (ch < 0x20 || ch >= 0x7f) ? '?' : (char)ch;
+        i++;
+    }
+    out[o] = 0;
+    return o;
 }
 
 // Formats into a bounded scratch buffer, then copies to out; no NUL needed in out.
