@@ -48,6 +48,21 @@
     clearTimeout(timer);
     timer = setTimeout(function () { shown(false); }, HIDE_MS);
   }
+  // A tap that starts while the bar is hidden only reveals it: its click arrives after
+  // touchend has already shown the bar, so cancel that click on a tab.
+  // The mousedown a browser fires for a touch comes after touchend (bar already shown),
+  // so mousedown only counts when no touch came just before it.
+  var startedHidden = false, lastTouch = 0;
+  function down() { startedHidden = nav.classList.contains('tabs-hidden'); }
+  document.addEventListener('touchstart', function () { lastTouch = Date.now(); down(); },
+                            { capture: true, passive: true });
+  document.addEventListener('mousedown', function () {
+    if (Date.now() - lastTouch > 1000) down();
+  }, true);
+  nav.addEventListener('click', function (e) {
+    if (startedHidden) e.preventDefault();
+    startedHidden = false;
+  });
   // Passive: the page's own tap handlers (tap to play) must still see every tap.
   document.addEventListener('click', show, { passive: true });
   document.addEventListener('touchend', show, { passive: true });

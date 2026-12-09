@@ -23,6 +23,7 @@ typedef struct {
     const char *path;
     const char *content_type;
 } http_asset_t;
+#define HTTP_ASSET_COUNT 3 // main.cpp holds the bytes for each row, sized by this too
 extern const http_asset_t http_assets[];
 extern const size_t http_asset_count;
 

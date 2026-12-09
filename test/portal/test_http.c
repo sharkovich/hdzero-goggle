@@ -123,7 +123,9 @@ int main(void) {
                   "text/css; charset=utf-8"));
     CHECK(!strcmp(http_assets[http_asset_index(R("GET /recordings.css HTTP/1.1\r\n\r\n"))].path,
                   "/recordings.css"));
-    CHECK(http_asset_count == 3);
+    CHECK(http_asset_count == HTTP_ASSET_COUNT);
+    for (size_t k = 0; k < http_asset_count; k++)
+        CHECK(http_assets[k].path && http_assets[k].path[0] == '/' && http_assets[k].content_type);
     CHECK(http_route(R("GET /nav.jsx HTTP/1.1\r\n\r\n")) == HTTP_REDIRECT);
     CHECK(http_route(R("GET /nav.js/ HTTP/1.1\r\n\r\n")) == HTTP_REDIRECT);
     CHECK(http_route(R("GET /nav HTTP/1.1\r\n\r\n")) == HTTP_REDIRECT);

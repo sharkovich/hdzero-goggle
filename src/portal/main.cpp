@@ -352,7 +352,8 @@ static const struct {
     {portal_nav_css, &portal_nav_css_len},         // /nav.css
     {portal_nav_js, &portal_nav_js_len},           // /nav.js
 };
-static_assert(sizeof g_asset_bytes / sizeof g_asset_bytes[0] == 3, "one entry per http_assets row");
+static_assert(sizeof g_asset_bytes / sizeof g_asset_bytes[0] == HTTP_ASSET_COUNT,
+              "one entry per http_assets row");
 
 // Returns false if the connection was closed.
 static bool conn_route(Conn *c) {
@@ -380,6 +381,10 @@ static bool conn_route(Conn *c) {
         break;
     case HTTP_STATIC: {
         int a = http_asset_index(c->req, c->req_len);
+        if (a < 0) { // unreachable: http_route said STATIC
+            conn_close(c);
+            return false;
+        }
         n = http_write_head(c->head, sizeof(c->head), 200, http_assets[a].content_type,
                             (long long)*g_asset_bytes[a].len, "");
         c->body = g_asset_bytes[a].data;

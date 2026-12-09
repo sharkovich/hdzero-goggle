@@ -78,6 +78,8 @@ const http_asset_t http_assets[] = {
     {"/nav.js", "text/javascript; charset=utf-8"},
 };
 const size_t http_asset_count = sizeof http_assets / sizeof http_assets[0];
+_Static_assert(sizeof http_assets / sizeof http_assets[0] == HTTP_ASSET_COUNT,
+               "HTTP_ASSET_COUNT must match the table (and main.cpp g_asset_bytes)");
 
 int http_asset_index(const char *buf, size_t len) {
     size_t mlen, ps, plen;
