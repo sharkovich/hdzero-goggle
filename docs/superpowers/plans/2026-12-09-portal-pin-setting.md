@@ -25,7 +25,7 @@
 
 1. **Missing/empty PIN in `setting.ini` (portal side)** → every login fails with 401-style bad PIN; `ct_equal("", "")` today returns true, so an empty stored PIN must be rejected explicitly. Test in Task 3.
 2. **Unrelated setting saved (file rewritten, PIN unchanged)** → portal sessions survive. Test in Task 3.
-3. **PIN changed twice within one second, same length** → still detected (minIni saves via temp file + `rename`, so compare inode + size + mtime incl. nsec, not mtime seconds alone). Test in Task 3.
+3. **PIN changed twice within one second, same length** → still detected. minIni rewrites a same-length value in place (same inode, same size) and coarse filesystem timestamps may not move, so the portal re-reads the value on every request instead of caching on file identity. Test in Task 3.
 4. **Hand-edited invalid PIN at boot (`"12 34"`, 40 chars, `"ab"`)** → replaced by a fresh 6-digit PIN and saved. Test in Task 1.
 5. **Keyboard confirmed with empty text or invalid text** → old PIN kept (in RAM and in `setting.ini`), red status message for invalid; empty is silently ignored like WiFi. Manual check in Task 2.
 
@@ -145,7 +145,7 @@
 - [ ] **Step 2: Run, expect FAIL** — `make -C test/portal run` → fails (`pin_init`, `auth_logout_all` undefined).
 
 - [ ] **Step 3: Implement.**
-  - `pin.c`: cache `{st_ino, st_size, st_mtim}`; on `pin_get()` `stat` the path, re-read only if identity differs; validate with the same `[A-Za-z0-9]{4,32}` rule (local copy — portal does not link `src/core`); invalid/missing → `""`; bump generation when value differs from cached value (not on first load).
+  - `pin.c`: re-read `[portal] pin` on every `pin_get()` (no stat cache, see Review Focus 3); validate with the same `[A-Za-z0-9]{4,32}` rule (local copy — portal does not link `src/core`); invalid/missing → `""`; bump generation when value differs from cached value (not on first load).
   - `auth_login`: treat `pin == NULL || pin[0] == '\0'` as bad PIN (counts toward lockout).
   - `api_dispatch`: before routing, if `c->pin == NULL` → `pin_get()`; if `pin_generation() != c->pin_gen` → `auth_logout_all(&c->auth)`, store gen. `api_init` seeds `pin_gen` from `pin_generation()`.
   - `main.cpp`: `pin_init(getenv("HDZ_SETTING_INI") ?: PIN_DEFAULT_INI)` before `api_init(..., NULL)`. Same in `dev_server.c`.

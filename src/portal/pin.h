@@ -14,7 +14,7 @@ extern "C" {
 void pin_init(const char *ini_path);
 
 /* Current PIN, or "" if the file is missing or the stored PIN is invalid ("" never
- * logs in). Re-reads the file only when it was replaced or modified. */
+ * logs in). Re-reads the file on every call. */
 const char *pin_get(void);
 
 /* Bumps each time the PIN value changes after the first read: sessions made with

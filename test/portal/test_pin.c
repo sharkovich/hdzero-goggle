@@ -2,6 +2,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <minIni.h>
@@ -44,8 +46,6 @@ static void test_invalid_empty(void) {
     }
 }
 
-/* minIni rewrites through a temp file + rename, so a same-second, same-length
- * change still shows up as a new inode. */
 static void test_change_bumps_generation(void) {
     set_pin("Abc123");
     pin_init(g_ini);
@@ -71,6 +71,23 @@ static void test_unrelated_write_keeps_generation(void) {
     CHECK(pin_generation() == g);
 }
 
+/* minIni rewrites a same-length value in place (same inode, same size). On a
+ * filesystem with coarse timestamps the mtime may not move either: the change
+ * must still be seen. */
+static void test_same_length_same_mtime_change(void) {
+    set_pin("Abc123");
+    pin_init(g_ini);
+    CHECK(strcmp(pin_get(), "Abc123") == 0);
+    uint32_t g = pin_generation();
+    struct stat before;
+    CHECK(stat(g_ini, &before) == 0);
+    set_pin("Xyz789");
+    struct timespec ts[2] = {before.st_atim, before.st_mtim};
+    CHECK(utimensat(AT_FDCWD, g_ini, ts, 0) == 0);
+    CHECK(strcmp(pin_get(), "Xyz789") == 0);
+    CHECK(pin_generation() == g + 1);
+}
+
 /* Removing the PIN is a change too: sessions made with the old PIN must end. */
 static void test_removed_pin_bumps_generation(void) {
     set_pin("Abc123");
@@ -93,6 +110,7 @@ int main(void) {
     test_invalid_empty();
     test_change_bumps_generation();
     test_unrelated_write_keeps_generation();
+    test_same_length_same_mtime_change();
     test_removed_pin_bumps_generation();
 
     unlink(g_ini);
