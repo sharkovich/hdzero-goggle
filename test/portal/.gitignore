@@ -10,3 +10,4 @@ test_recordings
 test_api
 dev_server
 test_pin
+test_duration

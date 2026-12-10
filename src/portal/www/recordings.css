@@ -1,4 +1,4 @@
-/* Palette: #36558F selection · #E50415 rec/delete · #40376E tile border · #48233C bars */
+/* Colours come from the palette in nav.css (:root). */
 
 * {
   box-sizing: border-box;
@@ -7,8 +7,8 @@
 html,
 body {
   margin: 0;
-  background: #2a1417;
-  color: #ddd;
+  background: var(--bg);
+  color: var(--text);
   font: 16px/1.4 -apple-system, system-ui, sans-serif;
 }
 
@@ -32,27 +32,33 @@ h1 {
 }
 
 #stor {
-  color: #999;
+  color: var(--muted);
   font-size: 14px;
 }
 
 #bar {
-  height: 4px;
-  background: #222;
-  border-radius: 2px;
+  height: 6px;
+  overflow: hidden;
+  background: var(--line);
+  border-radius: 3px;
   margin-bottom: 10px;
 }
 
 #bar i {
   display: block;
   height: 100%;
-  background: #4a9;
-  border-radius: 2px;
+  background: var(--accent);
+  border-radius: 3px;
+}
+
+/* under 10 % free: card nearly full */
+#bar.low i {
+  background: var(--danger);
 }
 
 #msg {
   padding: 8px 0;
-  color: #e8a;
+  color: var(--danger);
 }
 
 #msg:empty {
@@ -60,7 +66,7 @@ h1 {
 }
 
 .empty {
-  color: #999;
+  color: var(--muted);
   font-size: 14px;
 }
 
@@ -68,9 +74,9 @@ button,
 a.btn {
   font: inherit;
   font-size: 14px;
-  color: #ddd;
-  background: #222;
-  border: 1px solid #444;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 6px;
   padding: 6px 12px;
   min-height: 36px;
@@ -78,6 +84,13 @@ a.btn {
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+}
+
+button:focus-visible,
+a.btn:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 form {
@@ -91,34 +104,36 @@ input {
   width: 9em;
   padding: 8px;
   text-align: center;
-  color: #ddd;
-  background: #111;
-  border: 1px solid #444;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 6px;
 }
 
 /* ---- grid --------------------------------------------------------------- */
 
+/* Tiles touch; their transparent border is the gap (Android gallery style). */
 .container {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 0.75rem;
+  gap: 0;
 }
 
 .recording {
   position: relative;
   aspect-ratio: 16 / 9;
-  border: 1px solid #40376E;
-  border-radius: 0.66rem;
+  border: 2px solid transparent;
+  border-radius: 0.25rem;
   overflow: hidden;
-  background: #1a0c0e;
+  background: var(--surface) padding-box;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   user-select: none;
+  transition: border-color 140ms ease-in-out;
 }
 
 .recording.selected {
-  border: 2px solid #36558F;
+  border-color: var(--accent);
 }
 
 .thumbnail {
@@ -129,6 +144,8 @@ input {
   background-size: cover;
 }
 
+/* ---- badges ------------------------------------------------------------- */
+
 .topbar {
   position: absolute;
   top: 0;
@@ -136,35 +153,66 @@ input {
   right: 2.5rem;
   display: flex;
   gap: 0.25rem;
-  padding: 0.25rem;
+  padding: 0.3rem;
 }
 
 .indicator {
-  min-width: 1.75rem;
-  height: 1.75rem;
-  padding: 0 0.35rem;
-  border-radius: 0.875rem;
-  font-size: 0.9rem;
-  font-weight: bold;
-  line-height: 1.75rem;
-  text-align: center;
-}
-
-.indicator.hot {
-  background: rgb(204 102 0 / 0.6);
-  color: #fff;
-  font-size: 1.1rem;
-}
-
-.indicator.star {
-  background: rgb(127 255 0 / 0.5);
-  color: #000;
-}
-
-.indicator.rec {
-  background: #E50415;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  height: 1.375rem;
+  padding: 0 0.45rem;
+  border-radius: 0.6875rem;
+  background: rgb(0 0 0 / 0.55);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
   color: #fff;
   font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* icon-only badge stays round */
+.indicator.solo {
+  width: 1.375rem;
+  padding: 0;
+  justify-content: center;
+}
+
+.indicator svg {
+  display: block;
+  width: 0.8rem;
+  height: 0.8rem;
+  fill: currentColor;
+}
+
+.indicator.hot svg {
+  color: var(--hot);
+}
+
+.indicator.star svg {
+  color: var(--star);
+}
+
+.indicator.rec::before {
+  content: "";
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--danger);
+  animation: blink 1.2s ease-in-out infinite;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .indicator.rec::before {
+    animation: none;
+  }
 }
 
 .more-menu {
@@ -177,11 +225,41 @@ input {
   padding: 0;
   justify-content: center;
   border: 0;
-  border-radius: 0 0 0 0.66rem;
-  background: rgb(0 0 0 / 35%);
+  background: none;
   color: #fff;
-  font-size: 1.4rem;
-  line-height: 1;
+}
+
+/* Small round chip, like the badges; the whole corner stays the tap target. */
+.more-menu::before {
+  content: "";
+  position: absolute;
+  top: 0.3rem;
+  right: 0.3rem;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.55);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+.more-menu svg {
+  position: absolute;
+  top: 0.3rem;
+  right: 0.3rem;
+  width: 1.375rem;
+  height: 1.375rem;
+  padding: 0.25rem;
+  fill: currentColor;
+}
+
+.more-menu:focus-visible {
+  outline: none;
+}
+
+.more-menu:focus-visible::before {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .play {
@@ -193,14 +271,16 @@ input {
   background: rgb(0 0 0 / 30%);
   color: #fff;
   font-size: 0.9rem;
-  font-weight: bold;
+  font-weight: 600;
   text-align: center;
 }
 
 .play span {
   padding: 0.5rem 0.9rem;
   border-radius: 2rem;
-  background: rgb(54 85 143 / 85%);
+  background: rgb(0 0 0 / 0.6);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
 }
 
 .play.icon span {
@@ -215,28 +295,45 @@ input {
   display: flex;
 }
 
-.bottombar {
+/* ---- length ------------------------------------------------------------- */
+
+/* The only text on a tile; name, size and date live in the ⋮ menu. */
+.duration {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  padding: 0.2rem 0.4rem;
-  background: rgb(72 35 60 / 60%);
-}
-
-.bottombar .name {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: 0.85rem;
-}
-
-.bottombar .meta {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: #ccc;
+  right: 0.3rem;
+  bottom: 0.3rem;
+  padding: 0.15rem 0.4rem;
+  border-radius: 0.3rem;
+  background: rgb(0 0 0 / 0.55);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  color: #fff;
   font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  pointer-events: none;
+}
+
+/* ---- clip details (menu header, player header) ------------------------- */
+
+.title .name,
+.info .name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.title .meta,
+.info .meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.9rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---- actions sheet ------------------------------------------------------ */
@@ -244,7 +341,8 @@ input {
 #sheet {
   position: fixed;
   inset: 0;
-  z-index: 20; /* above the tab bar */
+  z-index: 20;
+  /* above the tab bar */
   background: rgb(0 0 0 / 50%);
   animation: fade 0.15s ease-out;
 }
@@ -265,17 +363,12 @@ input {
   gap: 0.5rem;
   padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom));
   border-radius: 0.66rem 0.66rem 0 0;
-  background: #48233C;
+  background: var(--surface);
   animation: up 0.2s ease-out;
 }
 
 #sheet .title {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: #ccc;
-  font-size: 0.9rem;
-  padding-bottom: 0.25rem;
+  padding-bottom: 0.5rem;
 }
 
 #sheet .panel button,
@@ -283,21 +376,25 @@ input {
   justify-content: center;
   min-height: 48px;
   font-size: 1rem;
-  background: rgb(0 0 0 / 25%);
-  border-color: #40376E;
+  background: rgb(255 255 255 / 0.05);
+  border-color: var(--line);
 }
 
 #sheet .panel .del {
-  color: #ff5a66;
-  border-color: #E50415;
+  color: var(--danger);
+  border-color: rgb(255 77 79 / 0.5);
 }
 
 @keyframes fade {
-  from { opacity: 0; }
+  from {
+    opacity: 0;
+  }
 }
 
 @keyframes up {
-  from { transform: translateY(100%); }
+  from {
+    transform: translateY(100%);
+  }
 }
 
 /* ---- player ------------------------------------------------------------- */
@@ -320,15 +417,13 @@ input {
   align-items: center;
   gap: 0.5rem;
   padding: calc(0.25rem + env(safe-area-inset-top)) 0.5rem 0.25rem 0.75rem;
-  background: #48233C;
+  background: var(--surface);
 }
 
-#player .name {
+#player .info {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  padding: 0.25rem 0;
 }
 
 #player .close {
@@ -373,12 +468,11 @@ input {
 
 #stars button {
   flex: none;
-  border-color: #36558F;
 }
 
 #player .badge {
   padding: 0.1rem 0.5rem;
   border-radius: 0.6rem;
-  background: rgba(255, 255, 255, 0.18);
+  background: rgb(255 255 255 / 0.12);
   font-size: 0.8rem;
 }

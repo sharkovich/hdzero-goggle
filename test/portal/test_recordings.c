@@ -155,6 +155,57 @@ static void test_list_basic(void) {
     cleanup();
 }
 
+/* Minimal MP4: ftyp, then moov/mvhd v0 with the given length at timescale 1000. */
+static void put_mp4(const char *name, uint32_t ms, size_t pad) {
+    char p[700];
+    path_of(p, sizeof p, name);
+    FILE *f = fopen(p, "wb");
+    CHECK(f);
+    static const unsigned char ftyp[16] = {0, 0, 0, 16, 'f', 't', 'y', 'p'};
+    fwrite(ftyp, 1, sizeof ftyp, f);
+    unsigned char m[8 + 8 + 100];
+    memset(m, 0, sizeof m);
+    m[3] = sizeof m;
+    memcpy(m + 4, "moov", 4);
+    m[11] = 108;
+    memcpy(m + 12, "mvhd", 4);
+    unsigned char *b = m + 16; /* version/flags, ctime, mtime, timescale, duration */
+    b[14] = 1000 >> 8;
+    b[15] = 1000 & 0xFF;
+    b[16] = (unsigned char)(ms >> 24);
+    b[17] = (unsigned char)(ms >> 16);
+    b[18] = (unsigned char)(ms >> 8);
+    b[19] = (unsigned char)ms;
+    fwrite(m, 1, sizeof m, f);
+    for (size_t i = 0; i < pad; i++) fputc(0, f); /* trailing free space, ignored */
+    fclose(f);
+}
+
+static void test_list_duration(void) {
+    fresh();
+    put_mp4("hdz_0001.mp4", 83500, 0);
+    touch("hdz_0002.mp4", 50); /* no moov: unknown */
+    put_mp4("hdz_0003.mp4", 9000, 0);
+    rec_current_t cur = none();
+    strcpy(cur.named, "hdz_0003.mp4"); /* still recording: not read */
+    char *json = NULL;
+    size_t len = 0;
+    CHECK(rec_list_json(g_dir, &cur, &json, &len) == REC_OK);
+    CHECK(strstr(strstr(json, "\"file\":\"hdz_0001.mp4\""), "\"duration\":84,"));
+    CHECK(strstr(strstr(json, "\"file\":\"hdz_0002.mp4\""), "\"duration\":null,"));
+    CHECK(strstr(strstr(json, "\"file\":\"hdz_0003.mp4\""), "\"duration\":null,"));
+    free(json);
+
+    /* Same name, new content: the cached length must not stick. */
+    put_mp4("hdz_0001.mp4", 5000, 10);
+    cur = none();
+    CHECK(rec_list_json(g_dir, &cur, &json, &len) == REC_OK);
+    CHECK(strstr(strstr(json, "\"file\":\"hdz_0001.mp4\""), "\"duration\":5,"));
+    CHECK(strstr(strstr(json, "\"file\":\"hdz_0003.mp4\""), "\"duration\":9,"));
+    free(json);
+    cleanup();
+}
+
 static void test_list_order(void) {
     fresh();
     /* Newest (highest recorder number) first; hot_ clips mixed in by number;
@@ -481,6 +532,7 @@ int main(void) {
     test_list_basic();
     test_list_order();
     test_list_symlink_skipped();
+    test_list_duration();
     test_list_no_dir();
     test_list_missing_subdir_on_mount();
     test_current_named();
