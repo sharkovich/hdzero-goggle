@@ -71,6 +71,23 @@
     return d.getDate() + ' ' + MON[d.getMonth()] + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
   }
   function mmss(s) { return Math.floor(s / 60) + ':' + pad(s % 60); }
+  function length(s) {   // 83 -> 1:23, 3723 -> 1:02:03
+    var h = Math.floor(s / 3600);
+    return h ? h + ':' + pad(Math.floor(s % 3600 / 60)) + ':' + pad(s % 60) : mmss(s);
+  }
+
+  // Name plus length, size and date: the ⋮ menu and the player header.
+  // The date is only as good as the goggle clock (often reset to 2020).
+  function details(c, cls) {
+    var d = el('div', cls);
+    d.appendChild(el('div', 'name', c.file));
+    var m = el('div', 'meta');
+    var parts = [c.recording ? 'Recording' : c.duration != null ? length(c.duration) : '',
+                 size(c.size), when(c.mtime)];
+    parts.forEach(function (t) { if (t) m.appendChild(el('span', '', t)); });
+    d.appendChild(m);
+    return d;
+  }
 
   function api(path, method, body) {
     var o = { method: method || 'GET' };
@@ -141,7 +158,7 @@
   function openSheet(c) {
     var f = c.file;
     panel.textContent = '';
-    panel.appendChild(el('div', 'title', f));
+    panel.appendChild(details(c, 'title'));
     function add(b) { var o = b.onclick; b.onclick = function (e) { closeSheet(); if (o) o(e); }; panel.appendChild(b); }
     if (c.recording) {
       var lv = link('Watch live', '/');
@@ -176,7 +193,7 @@
   function openPlayer(c) {
     closePlayer();
     var top = el('div', 'top');
-    top.appendChild(el('div', 'name', c.file));
+    top.appendChild(details(c, 'info'));
     var badge = c.preview ? el('div', 'badge', 'Preview') : null;
     if (badge) top.appendChild(badge);
     var x = btn('\u2715', hidePlayer, 'close');
@@ -223,6 +240,20 @@
     if (!sheet.hidden) closeSheet(); else if (!player.hidden) hidePlayer();
   });
 
+  // Badge icons: 24x24 paths, filled with currentColor (coloured in CSS).
+  var ICON = {
+    hot: 'M13.5 1.5c.4 3.2-1.4 5-2.9 6.7C9.2 9.8 8 11.3 8 13.6c0 1.6 1 2.9 2.4 3.3-.5-1.8.3-3.4 1.9-4.7.3 1.6 1.3 2.6 2.4 3.6.7.7 1.1 1.5 1.1 2.4a3.2 3.2 0 0 1-.6 1.9c2.6-.9 4.3-3.3 4.3-6.3 0-5.3-3.9-7.6-6-12.3zM6.3 10C5 11.6 4.3 13.4 4.3 15.4c0 3.7 2.8 6.8 6.5 7.1-1.6-.8-2.8-2.3-3.1-4.1-.4-2 .1-3.6.5-4.6-1.2-.9-1.8-2.3-1.9-3.8z',
+    star: 'M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z'
+  };
+  function badge(kind, path, text, label) {
+    var b = el('div', 'indicator ' + kind + (text == null ? ' solo' : ''));
+    b.setAttribute('role', 'img');
+    b.setAttribute('aria-label', label);
+    if (path) b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg>';
+    if (text != null) b.appendChild(el('span', '', text));
+    return b;
+  }
+
   function tile(c) {
     var f = c.file, isTs = String(c.ext).toLowerCase() === 'ts';
     var t = el('div', 'recording');
@@ -231,21 +262,22 @@
     if (c.has_thumb) th.style.backgroundImage = 'url("' + url(f) + '/thumb")';
     t.appendChild(th);
     var top = el('div', 'topbar');
-    if (c.recording) top.appendChild(el('div', 'indicator rec', 'REC'));
-    if (c.hot) top.appendChild(el('div', 'indicator hot', '\u2668'));
-    if (c.stars && c.stars.length) top.appendChild(el('div', 'indicator star', '\u2605' + c.stars.length));
+    if (c.recording) top.appendChild(badge('rec', null, 'REC', 'Recording'));
+    if (c.hot) top.appendChild(badge('hot', ICON.hot, null, 'Hot'));
+    if (c.stars && c.stars.length) {
+      var n = c.stars.length;
+      top.appendChild(badge('star', ICON.star, String(n), n + (n === 1 ? ' star' : ' stars')));
+    }
     t.appendChild(top);
-    var bot = el('div', 'bottombar');
-    bot.appendChild(el('div', 'name', f));
-    var m = size(c.size), w = when(c.mtime);
-    if (w) m += ' \u00b7 ' + w;
-    bot.appendChild(el('div', 'meta', m));
-    t.appendChild(bot);
+    t.setAttribute('aria-label', f);
+    if (c.duration != null && !c.recording) t.appendChild(el('div', 'duration', length(c.duration)));
     var dl = isTs && !c.preview;
     var pl = el('div', 'play' + (c.recording || dl ? '' : ' icon'));
     pl.appendChild(el('span', '', c.recording ? 'Watch live' : dl ? 'Download to play' : '\u25b6'));
     t.appendChild(pl);
-    var mb = btn('\u22ee', function (e) { e.stopPropagation(); menu(c); }, 'more-menu');
+    var mb = btn('', function (e) { e.stopPropagation(); menu(c); }, 'more-menu');
+    mb.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5.5" r="2"/>' +
+      '<circle cx="12" cy="12" r="2"/><circle cx="12" cy="18.5" r="2"/></svg>';
     mb.setAttribute('aria-label', 'Actions for ' + f);
     t.appendChild(mb);
     t.onclick = function (e) {
@@ -259,7 +291,9 @@
     var s = j.storage || {};
     if (s.total_bytes) {
       var used = s.total_bytes - s.free_bytes;
-      stor.textContent = (used / 1e9).toFixed(1) + '/' + (s.total_bytes / 1e9).toFixed(1) + ' GB';
+      stor.textContent = (s.free_bytes / 1e9).toFixed(1) + ' GB free';
+      stor.title = (used / 1e9).toFixed(1) + ' of ' + (s.total_bytes / 1e9).toFixed(1) + ' GB used';
+      bar.classList.toggle('low', s.free_bytes < s.total_bytes / 10);
       bar.hidden = false;
       bar.firstChild.style.width = Math.min(100, Math.max(0, used * 100 / s.total_bytes)) + '%';
     }
