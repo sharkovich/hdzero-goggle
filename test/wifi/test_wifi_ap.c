@@ -78,6 +78,93 @@ int main(void) {
     assert(strcmp(a, b) != 0);
     assert(strcmp(a, legacy) != 0);
 
+    // Client start script: power save off, static IP keeps its netmask.
+    memset(&w, 0, sizeof(w));
+    strcpy(w.ssid[WIFI_MODE_AP], "HDZero");
+    strcpy(w.ip_addr, "10.1.2.3");
+    strcpy(w.netmask, "255.255.255.0");
+    strcpy(w.gateway, "10.1.2.1");
+    w.dhcp = false;
+    s = render(wifi_sta_write_start_script, &w);
+    assert(strstr(s, "/sys/kernel/debug/ieee80211/phy*/xradio/ps_disable"));
+    assert(strstr(s, "ifconfig wlan0 '10.1.2.3' netmask '255.255.255.0'\nroute add default gw '10.1.2.1'\n"));
+    assert(!strstr(s, "udhcpc"));
+    assert(strstr(s, "/mnt/app/app/record/portal > /tmp/portal.log 2>&1 &\n"));
+    free(s);
+    w.dhcp = true;
+    strcpy(w.clientid, "ABC");
+    s = render(wifi_sta_write_start_script, &w);
+    assert(strstr(s, "udhcpc -x hostname:'HDZero' -x 0x3d:'ABC' -r '10.1.2.3' -i wlan0 -b&\n"));
+    assert(!strstr(s, "route add"));
+    // power save is turned off after the modules load
+    assert(strstr(s, "xradio_wlan.ko") < strstr(s, "ps_disable"));
+    free(s);
+
+    // hostapd: WPA2-CCMP only, SSID in hex, channel clamped.
+    memset(&w, 0, sizeof(w));
+    strcpy(w.ssid[WIFI_MODE_AP], "Hi\"\n");
+    strcpy(w.passwd[WIFI_MODE_AP], "divimath");
+    w.rf_channel = 14;
+    s = render(wifi_ap_write_hostapd_conf, &w);
+    assert(strstr(s, "ssid2=4869220a\n"));
+    assert(!strstr(s, "\nssid="));
+    assert(strstr(s, "wpa=2\n"));
+    assert(!strstr(s, "TKIP"));
+    assert(strstr(s, "rsn_pairwise=CCMP\n"));
+    assert(strstr(s, "ctrl_interface=/var/run/hostapd\n"));
+    assert(strstr(s, "channel=11\n"));
+    assert(!strstr(s, "country_code"));
+    free(s);
+    strcpy(w.country, "PL");
+    w.rf_channel = 0;
+    s = render(wifi_ap_write_hostapd_conf, &w);
+    assert(strstr(s, "country_code=PL\nieee80211d=1\n"));
+    assert(strstr(s, "channel=1\n"));
+    free(s);
+    strcpy(w.country, "p1");
+    s = render(wifi_ap_write_hostapd_conf, &w);
+    assert(!strstr(s, "country_code"));
+    free(s);
+
+    // Values that would break out of their config line are refused.
+    char *junk = NULL;
+    size_t jlen = 0;
+    fp = open_memstream(&junk, &jlen);
+    strcpy(w.passwd[WIFI_MODE_AP], "pass\nwpa=0");
+    assert(wifi_ap_write_hostapd_conf(fp, &w) == -1);
+    strcpy(w.passwd[WIFI_MODE_AP], "divimath");
+    w.ssid[WIFI_MODE_AP][0] = '\0';
+    assert(wifi_ap_write_hostapd_conf(fp, &w) == -1);
+    strcpy(w.ssid[WIFI_MODE_STA], "net");
+    strcpy(w.passwd[WIFI_MODE_STA], "a\rb");
+    assert(wifi_sta_write_wpa_conf(fp, &w) == -1);
+    strcpy(w.dns, "1.1.1.1\noptions x");
+    assert(wifi_sta_write_resolv_conf(fp, &w) == -1);
+    fclose(fp);
+    free(junk);
+
+    // wpa_supplicant: hex SSID, quotes in the passphrase kept.
+    memset(&w, 0, sizeof(w));
+    strcpy(w.ssid[WIFI_MODE_STA], "My \"Net\"");
+    strcpy(w.passwd[WIFI_MODE_STA], "pa\"ss'word");
+    s = render(wifi_sta_write_wpa_conf, &w);
+    assert(strstr(s, "network={\nssid=4d7920224e657422\npsk=\"pa\"ss'word\"\n}\n"));
+    assert(!strstr(s, "country="));
+    free(s);
+    strcpy(w.country, "DE");
+    s = render(wifi_sta_write_wpa_conf, &w);
+    assert(strstr(s, "country=DE\n"));
+    free(s);
+
+    strcpy(w.dns, "9.9.9.9");
+    s = render(wifi_sta_write_resolv_conf, &w);
+    assert(strcmp(s, "nameserver 9.9.9.9\n") == 0);
+    free(s);
+
+    assert(wifi_rf_channel_clamp(-3) == 1);
+    assert(wifi_rf_channel_clamp(6) == 6);
+    assert(wifi_rf_channel_clamp(13) == WIFI_RF_CHANNELS);
+
     puts("PASS");
     return 0;
 }

@@ -12,6 +12,7 @@
 #include "../conf/targets.h"
 
 #include "core/self_test.h"
+#include "core/wifi_ap.h"
 #include "lang/language.h"
 #include "ui/page_common.h"
 #include "ui/page_scannow.h"
@@ -269,6 +270,7 @@ const setting_t g_setting_defaults = {
         .gateway = "192.168.2.1",
         .dns = "192.168.2.1",
         .rf_channel = 11,
+        .country = "",
         .root_pw = "divimath",
         .ssh = false,
     },
@@ -681,7 +683,8 @@ void settings_load(void) {
     ini_gets("wifi", "netmask", g_setting_defaults.wifi.netmask, g_setting.wifi.netmask, WIFI_NETWORK_MAX, SETTING_INI);
     ini_gets("wifi", "gateway", g_setting_defaults.wifi.gateway, g_setting.wifi.gateway, WIFI_NETWORK_MAX, SETTING_INI);
     ini_gets("wifi", "dns", g_setting_defaults.wifi.dns, g_setting.wifi.dns, WIFI_NETWORK_MAX, SETTING_INI);
-    g_setting.wifi.rf_channel = ini_getl("wifi", "rf_channel", g_setting_defaults.wifi.rf_channel, SETTING_INI);
+    g_setting.wifi.rf_channel = wifi_rf_channel_clamp(ini_getl("wifi", "rf_channel", g_setting_defaults.wifi.rf_channel, SETTING_INI));
+    ini_gets("wifi", "country", g_setting_defaults.wifi.country, g_setting.wifi.country, WIFI_COUNTRY_MAX, SETTING_INI);
     ini_gets("wifi", "root_pw", g_setting_defaults.wifi.root_pw, g_setting.wifi.root_pw, sizeof(g_setting.wifi.root_pw), SETTING_INI);
     g_setting.wifi.ssh = settings_get_bool("wifi", "ssh", g_setting_defaults.wifi.ssh);
 
