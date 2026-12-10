@@ -59,6 +59,25 @@ int main(void) {
     assert(!strstr(d, "0.0.0.0"));
     free(d);
 
+    // DHCP client IDs: the old generator used rand() without a seed, so every
+    // goggle produced the same ID and got the same DHCP lease.
+    char legacy[WIFI_CLIENTID_MAX];
+    srand(1);
+    for (int i = 0; i < WIFI_CLIENTID_MAX; i++)
+        legacy[i] = "0123456789ABCDEF"[rand() % 16];
+    legacy[WIFI_CLIENTID_MAX - 1] = '\0';
+    assert(wifi_clientid_is_legacy(legacy));
+    assert(!wifi_clientid_is_legacy("0123456789ABCD"));
+    assert(!wifi_clientid_is_legacy(""));
+
+    char a[WIFI_CLIENTID_MAX], b[WIFI_CLIENTID_MAX];
+    assert(wifi_clientid_generate(a, sizeof(a)) == 0);
+    assert(wifi_clientid_generate(b, sizeof(b)) == 0);
+    assert(strlen(a) == WIFI_CLIENTID_MAX - 1);
+    assert(strspn(a, "0123456789ABCDEF") == strlen(a));
+    assert(strcmp(a, b) != 0);
+    assert(strcmp(a, legacy) != 0);
+
     puts("PASS");
     return 0;
 }
