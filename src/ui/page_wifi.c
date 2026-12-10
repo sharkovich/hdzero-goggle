@@ -169,8 +169,10 @@ static void page_wifi_update_services() {
         if (g_setting.wifi.dhcp) {
             fprintf(fp, "udhcpc -x hostname:");
             str_write_shell_arg(fp, g_setting.wifi.ssid[WIFI_MODE_AP]);
-            fprintf(fp, " -x 0x3d:");
-            str_write_shell_arg(fp, g_setting.wifi.clientid);
+            if (g_setting.wifi.clientid[0]) {
+                fprintf(fp, " -x 0x3d:");
+                str_write_shell_arg(fp, g_setting.wifi.clientid);
+            }
             fprintf(fp, " -r ");
             str_write_shell_arg(fp, g_setting.wifi.ip_addr);
             fprintf(fp, " -i wlan0 -b&\n");
@@ -249,17 +251,6 @@ static void page_wifi_update_services() {
 }
 
 /**
- * Generate a unqiue Client ID based on a hex seed.
- */
-static void page_wifi_generate_clientid(char *buffer, int size) {
-    static const char *seed = "0123456789ABCDEF";
-    for (int i = 0; i < size; i++) {
-        buffer[i] = seed[rand() % 16];
-    }
-    buffer[size - 1] = '\0';
-}
-
-/**
  * Update settings and apply them.
  *
  *  Note: This function will be invoked asynchronously post bootup and may
@@ -281,9 +272,15 @@ static void page_wifi_update_settings() {
 
     snprintf(g_setting.wifi.root_pw, sizeof(g_setting.wifi.root_pw), "%s", page_wifi.page_3.root_pw.text);
 
-    if (0 == strlen(g_setting.wifi.clientid)) {
-        page_wifi_generate_clientid(g_setting.wifi.clientid, WIFI_CLIENTID_MAX);
-        ini_puts("wifi", "clientid", g_setting.wifi.clientid, SETTING_INI);
+    // Older firmware gave every goggle the same client ID, so DHCP servers
+    // handed them all one lease: replace it with a random one.
+    if (0 == strlen(g_setting.wifi.clientid) || wifi_clientid_is_legacy(g_setting.wifi.clientid)) {
+        if (wifi_clientid_generate(g_setting.wifi.clientid, WIFI_CLIENTID_MAX) == 0) {
+            ini_puts("wifi", "clientid", g_setting.wifi.clientid, SETTING_INI);
+        } else {
+            LOGE("wifi: could not generate a DHCP client ID");
+            g_setting.wifi.clientid[0] = '\0';
+        }
     }
 
     settings_put_bool("wifi", "enable", g_setting.wifi.enable);
