@@ -267,12 +267,13 @@ typedef struct {
     int format;
 } setting_clock_t;
 
-#define WIFI_RF_CHANNELS  14 // World Channels
+#define WIFI_RF_CHANNELS  11 // 1-11 are allowed everywhere; 12-14 fail without a matching country
 #define WIFI_NETWORK_MAX  16 // Includes NULL-Terminator
 #define WIFI_SSID_MAX     33 // Includes NULL-Terminator
 #define WIFI_PASSWD_MAX   64 // Includes NULL-Terminator
 #define WIFI_PASSWD_MIN   8  // Minimum characters allowed
 #define WIFI_CLIENTID_MAX 15 // Includes NULL-Terminator
+#define WIFI_COUNTRY_MAX  3  // ISO 3166 alpha-2 + NULL-Terminator
 
 enum {
     WIFI_MODE_AP = 0,
@@ -292,6 +293,7 @@ typedef struct {
     char gateway[WIFI_NETWORK_MAX];
     char dns[WIFI_NETWORK_MAX];
     uint8_t rf_channel;
+    char country[WIFI_COUNTRY_MAX]; // "" = driver default; only set in setting.ini
     char root_pw[WIFI_PASSWD_MAX];
     bool ssh;
 } wifi_t;

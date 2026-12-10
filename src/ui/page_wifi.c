@@ -134,6 +134,26 @@ static lv_timer_t *page_wifi_apply_settings_pending_timer = NULL;
 static bool page_wifi_bootup_pending = true;
 
 /**
+ * Writes one generated config file; removes it if the writer fails so a
+ * service never starts from a half-written file.
+ */
+static int page_wifi_write_file(const char *path, int (*writer)(FILE *, const wifi_t *)) {
+    FILE *fp = fopen(path, "w");
+    if (!fp) {
+        LOGE("wifi: cannot open %s", path);
+        return -1;
+    }
+    int ret = writer(fp, &g_setting.wifi);
+    if (fclose(fp) != 0)
+        ret = -1;
+    if (ret != 0) {
+        LOGE("wifi: could not write %s", path);
+        unlink(path);
+    }
+    return ret;
+}
+
+/**
  * Refresh WiFi service configuration parameters.
  */
 static void page_wifi_update_services() {
@@ -153,89 +173,17 @@ static void page_wifi_update_services() {
         unlink(ROOT_PW_SET);
     }
 
-    if ((fp = fopen(WIFI_AP_ON, "w"))) {
-        wifi_ap_write_start_script(fp, &g_setting.wifi);
-        fclose(fp);
-        system_exec("chmod +x " WIFI_AP_ON);
-    }
+    page_wifi_write_file(WIFI_AP_ON, wifi_ap_write_start_script);
+    system_exec("chmod +x " WIFI_AP_ON);
+    page_wifi_write_file(WIFI_STA_ON, wifi_sta_write_start_script);
+    system_exec("chmod +x " WIFI_STA_ON);
+    page_wifi_write_file(WIFI_AP_CFG, wifi_ap_write_hostapd_conf);
+    page_wifi_write_file(WIFI_DHCP_CFG, wifi_ap_write_dhcp_conf);
+    page_wifi_write_file(WIFI_STA_CFG, wifi_sta_write_wpa_conf);
 
-    if ((fp = fopen(WIFI_STA_ON, "w"))) {
-        fprintf(fp, "#!/bin/sh\n");
-        fprintf(fp, "insmod /mnt/app/ko/xradio_mac.ko\n");
-        fprintf(fp, "insmod /mnt/app/ko/xradio_core.ko\n");
-        fprintf(fp, "insmod /mnt/app/ko/xradio_wlan.ko\n");
-        fprintf(fp, "ifconfig wlan0 up\n");
-
-        if (g_setting.wifi.dhcp) {
-            fprintf(fp, "udhcpc -x hostname:");
-            str_write_shell_arg(fp, g_setting.wifi.ssid[WIFI_MODE_AP]);
-            if (g_setting.wifi.clientid[0]) {
-                fprintf(fp, " -x 0x3d:");
-                str_write_shell_arg(fp, g_setting.wifi.clientid);
-            }
-            fprintf(fp, " -r ");
-            str_write_shell_arg(fp, g_setting.wifi.ip_addr);
-            fprintf(fp, " -i wlan0 -b&\n");
-        }
-
-        fprintf(fp, "mkdir /var/log\n");
-        fprintf(fp, "wpa_supplicant -Dnl80211 -iwlan0 -c/tmp/wpa_supplicant.conf&\n");
-
-        if (!g_setting.wifi.dhcp) {
-            fprintf(fp, "ifconfig wlan0 ");
-            str_write_shell_arg(fp, g_setting.wifi.ip_addr);
-            fprintf(fp, "\nroute add default gw ");
-            str_write_shell_arg(fp, g_setting.wifi.gateway);
-            fprintf(fp, "\n");
-        }
-
-        fprintf(fp, "/mnt/app/app/record/rtspLive > /tmp/rtspLive.log 2>&1 &\n");
-        wifi_write_portal_cmd(fp, NULL); // web viewer only, no captive portal
-
-        fclose(fp);
-        system_exec("chmod +x " WIFI_STA_ON);
-    }
-
-    if ((fp = fopen(WIFI_AP_CFG, "w"))) {
-        fprintf(fp, "interface=wlan0\n");
-        fprintf(fp, "driver=nl80211\n");
-        fprintf(fp, "ssid=%s\n", g_setting.wifi.ssid[WIFI_MODE_AP]);
-        fprintf(fp, "channel=%d\n", g_setting.wifi.rf_channel);
-        fprintf(fp, "hw_mode=g\n");
-        fprintf(fp, "ieee80211n=1\n");
-        fprintf(fp, "wmm_enabled=1\n");
-        fprintf(fp, "ignore_broadcast_ssid=0\n");
-        fprintf(fp, "auth_algs=1\n");
-        fprintf(fp, "wpa=3\n");
-        fprintf(fp, "wpa_passphrase=%s\n", g_setting.wifi.passwd[WIFI_MODE_AP]);
-        fprintf(fp, "wpa_key_mgmt=WPA-PSK\n");
-        fprintf(fp, "wpa_pairwise=TKIP\n");
-        fprintf(fp, "rsn_pairwise=CCMP\n");
-        fclose(fp);
-    }
-
-    if ((fp = fopen(WIFI_DHCP_CFG, "w"))) {
-        wifi_ap_write_dhcp_conf(fp, &g_setting.wifi);
-        fclose(fp);
-    }
-
-    if ((fp = fopen(WIFI_STA_CFG, "w"))) {
-        fprintf(fp, "ctrl_interface=/var/log/wpa_supplicant\n");
-        fprintf(fp, "update_config=1\n");
-        fprintf(fp, "network={\n");
-        fprintf(fp, "ssid=\"%s\"\n", g_setting.wifi.ssid[WIFI_MODE_STA]);
-        fprintf(fp, "psk=\"%s\"\n", g_setting.wifi.passwd[WIFI_MODE_STA]);
-        fprintf(fp, "}\n");
-        fclose(fp);
-    }
-
-    if (g_setting.wifi.mode == WIFI_MODE_STA &&
-        !g_setting.wifi.dhcp &&
-        (fp = fopen(WIFI_DNS_CFG, "w"))) {
-        fprintf(fp, "nameserver %s\n", g_setting.wifi.dns);
-        fprintf(fp, "options wlan0 trust-ad\n");
-        fclose(fp);
-        system_exec("ln -snf /tmp/resolve.conf /etc/resolve.conf");
+    if (g_setting.wifi.mode == WIFI_MODE_STA && !g_setting.wifi.dhcp &&
+        page_wifi_write_file(WIFI_DNS_CFG, wifi_sta_write_resolv_conf) == 0) {
+        system_exec("ln -snf " WIFI_DNS_CFG " /etc/resolv.conf");
     }
 
     if ((fp = fopen(ROOT_PW_SET, "w"))) {
@@ -271,6 +219,7 @@ static void page_wifi_update_settings() {
     snprintf(g_setting.wifi.dns, WIFI_NETWORK_MAX, "%s", page_wifi.page_2.dns.text);
 
     snprintf(g_setting.wifi.root_pw, sizeof(g_setting.wifi.root_pw), "%s", page_wifi.page_3.root_pw.text);
+    g_setting.wifi.rf_channel = wifi_rf_channel_clamp(lv_slider_get_value(page_wifi.page_2.rf_channel.input.slider) + 1);
 
     // Older firmware gave every goggle the same client ID, so DHCP servers
     // handed them all one lease: replace it with a random one.
@@ -705,7 +654,7 @@ static void page_wifi_create_page_2(lv_obj_t *parent) {
     page_wifi.page_2.gateway.input = create_label_item(parent, g_setting.wifi.gateway, 2, 4, 2);
     page_wifi.page_2.gateway.status = create_label_item(parent, "", 4, 4, 2);
     page_wifi.page_2.dns.label = create_label_item(parent, "DNS", 1, 5, 1);
-    page_wifi.page_2.dns.input = create_label_item(parent, g_setting.wifi.gateway, 2, 5, 2);
+    page_wifi.page_2.dns.input = create_label_item(parent, g_setting.wifi.dns, 2, 5, 2);
     page_wifi.page_2.dns.status = create_label_item(parent, "", 4, 5, 2);
     create_slider_item(&page_wifi.page_2.rf_channel.input, parent, _lang("RF Channel"), WIFI_RF_CHANNELS - 1, g_setting.wifi.rf_channel, 6);
     lv_slider_set_value(page_wifi.page_2.rf_channel.input.slider, g_setting.wifi.rf_channel - 1, LV_ANIM_OFF);
