@@ -3,6 +3,8 @@
 #endif
 #include "recordings.h"
 
+#include "duration.h"
+
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -207,6 +209,44 @@ static int entry_cmp(const void *a, const void *b) {
     return strcmp(y->name, x->name);
 }
 
+/* ---- clip length -------------------------------------------------------- */
+
+/* Lengths are read from the file once and kept by name; size and mtime tell a
+ * rewritten or renamed-over file apart. Direct-mapped: a collision only costs
+ * a re-read. The portal serves one request at a time, so no locking. */
+#define DUR_SLOTS 512
+
+static struct {
+    char name[REC_NAME_MAX];
+    uint64_t size;
+    int64_t mtime;
+    long ms;
+} g_dur[DUR_SLOTS];
+
+static long clip_ms(const char *dir, const char *name, uint64_t size, int64_t mtime) {
+    uint32_t h = 2166136261u; /* FNV-1a */
+    for (const char *c = name; *c; c++) h = (h ^ (unsigned char)*c) * 16777619u;
+    __typeof__(g_dur[0]) *slot = &g_dur[h % DUR_SLOTS];
+    if (slot->size == size && slot->mtime == mtime && strcmp(slot->name, name) == 0)
+        return slot->ms;
+
+    long ms = -1;
+    char p[PATH_MAX];
+    if (join(p, sizeof p, dir, name)) {
+        int fd = open(p, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (fd >= 0) {
+            const char *dot = strrchr(name, '.');
+            ms = strcasecmp(dot, ".ts") == 0 ? dur_ts_ms(fd) : dur_mp4_ms(fd);
+            close(fd);
+        }
+    }
+    strcpy(slot->name, name);
+    slot->size = size;
+    slot->mtime = mtime;
+    slot->ms = ms;
+    return ms;
+}
+
 typedef struct {
     char *p;
     size_t len, cap;
@@ -330,15 +370,20 @@ rec_status_t rec_list_json(const char *dir, const rec_current_t *cur, char **jso
                 }
             }
         }
+        bool now = rec_is_current(cur, en->name);
+        /* A clip being written has no final length yet (and no moov). */
+        long ms = now ? -1 : clip_ms(dir, en->name, en->size, en->mtime);
+        char dur[24] = "null";
+        if (ms >= 0) snprintf(dur, sizeof dur, "%ld", (ms + 500) / 1000);
         sb_add(&s,
-               "%s{\"file\":\"%s\",\"ext\":\"%s\",\"size\":%llu,\"mtime\":%lld,\"hot\":%s,"
-               "\"stars\":[",
+               "%s{\"file\":\"%s\",\"ext\":\"%s\",\"size\":%llu,\"mtime\":%lld,\"duration\":%s,"
+               "\"hot\":%s,\"stars\":[",
                i ? "," : "", en->name, dot + 1, (unsigned long long)en->size,
-               (long long)en->mtime, has_hot_prefix(en->name) ? "true" : "false");
+               (long long)en->mtime, dur, has_hot_prefix(en->name) ? "true" : "false");
         for (int k = 0; k < ns; k++) sb_add(&s, "%s%d", k ? "," : "", stars[k]);
         sb_add(&s, "],\"has_thumb\":%s,\"preview\":%s,\"recording\":%s}",
                has_thumb ? "true" : "false", has_preview ? "true" : "false",
-               rec_is_current(cur, en->name) ? "true" : "false");
+               now ? "true" : "false");
     }
     sb_add(&s, "]}");
     free(v);
